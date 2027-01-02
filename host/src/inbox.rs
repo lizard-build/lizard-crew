@@ -48,6 +48,7 @@ impl Hub {
                 self.book.set_mark(sid, mark);
                 true
             }
+            "chatLater" => { self.chat_later(msg); true }
             // The user writes in the chat: it is neither done nor put off. A prompt the host sends
             // (no app behind it) leaves a snooze as it is.
             "prompt" => {
@@ -166,7 +167,10 @@ impl Hub {
     pub(super) fn mark_news(&mut self, was: Option<&ChatState>, now: &ChatState) {
         let Some(sid) = now.session_id.as_deref() else { return };
         let new = |flag: fn(&ChatState) -> bool| flag(now) && !was.is_some_and(flag);
-        if new(|s| s.running) { self.book.works(sid); }
+        if new(|s| s.running) {
+            self.book.works(sid);
+            self.book.set_stop(sid, None);
+        }
         if new(|s| s.waiting) || new(|s| s.failed) { self.book.calls(sid); }
     }
 

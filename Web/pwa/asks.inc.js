@@ -411,7 +411,9 @@
     if (!e) return null;
     if (e.icon === "history" && !replayStamp && chat.botLimitCard?.isConnected) return el("span", "bot-said"); // said a line above, with the time
     const who = harnessLabel(botFace(chat)) || "Claude";
-    return botTrouble({ ...e, title: e.title.replace("Claude", who), act: e.again && !replayStamp ? "Try again" : "", onAct: () => botTryAgain(chat) });
+    const card = botTrouble({ ...e, title: e.title.replace("Claude", who), act: e.again && !replayStamp ? "Try again" : "", onAct: () => botTryAgain(chat) });
+    if (e.icon === "history") card.dataset.limit = "";
+    return card;
   }
   function botTryAgain(chat) {
     if (chat.turnRunning || !connected || !hostReady || chat.sessionFailure) return;
@@ -420,6 +422,7 @@
   // The next prompt makes the button moot (render.inc.js botDrawSent).
   function botPastTrouble(chat) {
     chat.botLimitCard = null;
+    botStopGone(chat);
     for (const b of chat.messagesEl.querySelectorAll(".bot-trouble-act")) b.remove();
   }
 

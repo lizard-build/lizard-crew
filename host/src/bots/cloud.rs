@@ -1,9 +1,11 @@
-//! What reaches a computer that sleeps: an alarm for its routines, an address for its webhooks.
+//! What reaches a computer that sleeps: an alarm for its routines, its snoozed chats and those that
+//! wait for their plan, and an address for its webhooks.
 //!
-//! Lizard can't wake a paused sandbox at a time it is told later, but a sandbox made with a
-//! schedule keeps it, and the schedule can be changed at any age. So the host makes a small one of
-//! its own, once: asleep, but for the seconds in which it resumes this computer and starts the
-//! host. Before each pause the host sets it to the next routine's time.
+//! The alarm is a schedule of this computer itself, for one time: Lizard resumes it then, starts the
+//! host and leaves it running (`keepRunning`); the host puts it back to sleep. Before each pause the
+//! host sets it to the next time something is due. A Lizard without `keepRunning` would pause the
+//! computer again as soon as the host is up. There the host makes a small sandbox of its own, once:
+//! asleep, but for the seconds in which it resumes this computer and starts the host.
 //!
 //! A webhook's address is a small app on Lizard that sleeps between calls: it checks the
 //! signature in the address, wakes this computer the same way and hands the call to the host.
@@ -34,6 +36,11 @@ pub struct Cloud {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Alarm { sandbox: String, schedule: String, rings: String, at: Option<u64> }
+
+impl Alarm {
+    /// A schedule of this computer, not one in a sandbox made for it.
+    fn own(&self) -> bool { self.sandbox == self.rings }
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -160,16 +167,39 @@ pub async fn set_alarm(mut cloud: Cloud, cfg: &Value, state: &Path, at: Option<u
                 _ => { let _ = std::fs::remove_file(&part); }
             }
         }
-        if let Some(a) = cloud.alarm.clone().filter(|a| a.rings == own) {
+        let old = cloud.alarm.clone().filter(|a| a.rings == own);
+        if let Some(a) = old.clone().filter(|a| a.own() || at.is_none()) {
             if a.at == at { return Ok(a); }
-            match ring_at(&api, &a.schedule, at).await {
+            match if a.own() { wake_at(&api, &a.schedule, at).await } else { ring_at(&api, &a.schedule, at).await } {
                 Ok(()) => return Ok(Alarm { at, ..a }),
                 // Someone deleted it: a new one.
                 Err(e) if refused(&e).is_some_and(|r| r.status == 404) => {}
                 Err(e) => return Err(e),
             }
         }
-        if at.is_none() { return Ok(Alarm::default()); }
+        let Some(time) = at else { return Ok(Alarm::default()) };
+        match own_alarm(&api, state, &own, time).await {
+            Ok(a) => {
+                // The sandbox that did this before has nothing to do any more.
+                if let Some(a) = old.filter(|a| !a.own()) {
+                    match api.call("DELETE", &format!("/api/sandboxes/{}", a.sandbox), None).await {
+                        Err(e) if refused(&e).is_none_or(|r| r.status != 404) => log!("the old alarm {} is still there: {e:#}", a.sandbox),
+                        _ => log!("the computer wakes by a schedule of its own; the alarm {} is gone", a.sandbox),
+                    }
+                }
+                return Ok(a);
+            }
+            Err(e) if refused(&e).is_some_and(|r| matches!(r.status, 400 | 403 | 404)) => log!("no schedule of its own: {e:#}"),
+            Err(e) => return Err(e),
+        }
+        if let Some(a) = old.filter(|a| !a.own()) {
+            if a.at == at { return Ok(a); }
+            match ring_at(&api, &a.schedule, at).await {
+                Ok(()) => return Ok(Alarm { at, ..a }),
+                Err(e) if refused(&e).is_some_and(|r| r.status == 404) => {}
+                Err(e) => return Err(e),
+            }
+        }
         make_alarm(&api, cfg, state, &own, at).await
     }.await;
     match done {
@@ -177,6 +207,29 @@ pub async fn set_alarm(mut cloud: Cloud, cfg: &Value, state: &Path, at: Option<u
         Err(e) => { log!("the alarm is not set: {e:#}"); cloud.alarm_error = Some(format!("{e:#}")); }
     }
     cloud
+}
+
+/// How long before its time the computer is woken: the host is up when something is due. And how far
+/// off the alarm is at least, for it must not ring before the computer sleeps.
+const LEAD_MS: u64 = 20_000;
+const LEAST_MS: u64 = 90_000;
+fn wake_time(at: u64) -> String { crate::util::iso_ms(at.saturating_sub(LEAD_MS).max(now_ms() + LEAST_MS) as i64) }
+
+/// A schedule of this computer that wakes it once, at `at`, and leaves it running.
+async fn own_alarm(api: &Api, state: &Path, own: &str, at: u64) -> Result<Alarm> {
+    let body = json!({ "name": "Lizard Crew", "at": wake_time(at), "command": format!("bash '{}'", wake_path(state)), "timeoutSeconds": 120, "keepRunning": true });
+    let s = api.call("POST", &format!("/api/sandboxes/{own}/schedules"), Some(&body)).await?;
+    let schedule = str_of(&s, "id").context("Lizard gave no schedule")?.to_owned();
+    log!("the computer wakes by a schedule of its own, {schedule}");
+    Ok(Alarm { sandbox: own.to_owned(), schedule, rings: own.to_owned(), at: Some(at) })
+}
+
+async fn wake_at(api: &Api, schedule: &str, at: Option<u64>) -> Result<()> {
+    let body = match at {
+        Some(at) => json!({ "at": wake_time(at), "enabled": true }),
+        None => json!({ "enabled": false }),
+    };
+    api.call("PATCH", &format!("/api/sandbox-schedules/{schedule}"), Some(&body)).await.map(|_| ())
 }
 
 /// The minute of `at`, as a cron line in UTC. The schedule begins the minute; the host waits out the rest.
@@ -189,7 +242,7 @@ fn cron_at(at: u64) -> String {
 async fn ring_at(api: &Api, schedule: &str, at: Option<u64>) -> Result<()> {
     let body = match at {
         // A minute that has begun would ring in a year.
-        Some(at) => json!({ "cron": cron_at(at.max(now_ms() + 90_000)), "timezone": "UTC", "enabled": true }),
+        Some(at) => json!({ "cron": cron_at(at.max(now_ms() + LEAST_MS)), "timezone": "UTC", "enabled": true }),
         None => json!({ "enabled": false }),
     };
     api.call("PATCH", &format!("/api/sandbox-schedules/{schedule}"), Some(&body)).await.map(|_| ())
@@ -213,7 +266,7 @@ async fn make_alarm(api: &Api, cfg: &Value, state: &Path, own: &str, at: Option<
         let ring = RING.replace("{api}", &api.base).replace("{own}", own).replace("{key}", &api.key).replace("{me}", &sandbox).replace("{wake}", &wake_path(state));
         let cmd = format!("umask 077; mkdir -p /root/.crew && printf %s {} | base64 -d > /root/.crew/ring.sh", b64(ring.as_bytes()));
         run(api, &sandbox, &cmd).await?;
-        let s = api.call("POST", &format!("/api/sandboxes/{sandbox}/schedules"), Some(&json!({ "name": "crew-alarm", "cron": cron_at(at.unwrap_or(0).max(now_ms() + 90_000)),
+        let s = api.call("POST", &format!("/api/sandboxes/{sandbox}/schedules"), Some(&json!({ "name": "crew-alarm", "cron": cron_at(at.unwrap_or(0).max(now_ms() + LEAST_MS)),
             "timezone": "UTC", "command": "bash /root/.crew/ring.sh", "timeoutSeconds": 300, "enabled": at.is_some() }))).await?;
         let schedule = str_of(&s, "id").or_else(|| s.pointer("/schedule/id").and_then(Value::as_str)).context("Lizard gave no schedule")?.to_owned();
         api.call("POST", &format!("/api/sandboxes/{sandbox}/pause"), Some(&json!({}))).await?;

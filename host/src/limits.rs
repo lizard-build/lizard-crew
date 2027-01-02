@@ -63,6 +63,12 @@ impl Limits {
         Some(self.frame())
     }
 
+    /// When the agent's plan is back, if a window of it is used up now: the last of those to end.
+    pub fn until(&self, agent: &str, now: u64) -> Option<u64> {
+        self.agents.get(agent)?.as_array()?.iter().filter(|w| w["pct"].as_u64() >= Some(100))
+            .filter_map(|w| Some(w["resetsAt"].as_u64()? * 1000)).filter(|t| *t > now).max()
+    }
+
     /// Another account may have signed in: the last one's numbers are not its.
     pub fn forget(&mut self, agent: &str) {
         self.agents.remove(agent);

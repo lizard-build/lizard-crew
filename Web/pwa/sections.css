@@ -213,7 +213,8 @@ body[data-page] #chat-shell > :not(.bot-page) { visibility: hidden; }
 .bot-list-foot button span { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 .lizard-phone .bot-list-foot { bottom: 0; background: linear-gradient(transparent, #000 30%); }
 .lizard-phone .bot-list-foot button { height: 44px; padding: 0 12px; font-size: var(--fs-body); }
-.bot-row-until { flex: none; margin-left: auto; color: var(--text-tertiary); font-size: 12px; }
+.bot-row-until { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--text-tertiary); font-size: 12px; }
+.bot-row-clock, .bot-row-clock svg { display: block; width: 12px; height: 12px; }
 /* Under the mouse the row's two buttons take the dot's place. */
 .bot-row-signs { display: none; order: 6; flex: none; gap: 2px; margin-right: -4px; }
 .chat-menu-item:is(:hover, :focus-within):not(.editing) .bot-row-signs { display: inline-flex; }
