@@ -364,7 +364,7 @@ struct Hub {
     rewinds: HashMap<String, (u64, u64, Value, Option<u64>)>,
     /// The bundled lizard skill's folder (--plugin-dir), when it could be written.
     skill_dir: Option<PathBuf>,
-    /// The cloud browser's --mcp-config entry, where the sandbox has Camoufox (cloud_browser.rs).
+    /// The cloud browser's --mcp-config entry, where the sandbox can run it (cloud_browser.rs).
     cloud_browser: Option<Value>,
     /// When each chat's last turn ended, kept across host restarts (chats.json) for cloudHello.
     last_results: serde_json::Map<String, Value>,
@@ -442,13 +442,14 @@ pub async fn serve(opts: Options) -> Result<()> {
         }
     }
     let skill_dir = crate::briefing::install_skill(&opts.state);
-    let cloud_browser = crate::cloud_browser::start(&opts.state);
+    let cloud_browser = crate::cloud_browser::start(&opts.state, opts.port);
     let uploads_dir = opts.state.join("incoming");
     // Codex chats reach the Mac and the browser through the same relay as claude's.
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("lizard-bot-host"));
     let (codex_tx, mut codex_rx) = mpsc::unbounded_channel::<Value>();
     let codex = crate::codex::Codex::new(crate::codex::Options {
-        relay: Some(crate::codex::Relay { exe: exe.clone(), socket: relay_socket.clone(), token: relay_token.clone() }),
+        relay: Some(crate::codex::Relay { exe: exe.clone(), socket: relay_socket.clone(), token: relay_token.clone(),
+            cloud_browser: cloud_browser.as_ref().map(crate::cloud_browser::for_codex) }),
         skill_root: skill_dir.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf),
         ..Default::default()
     }, codex_tx);
@@ -1431,6 +1432,15 @@ impl Hub {
                 let (tx, to) = (self.tx.clone(), self.origin);
                 self.own_models.handle(&msg, move |frame| { let _ = tx.send(Ev::Send(to, frame)); });
             }
+            // Settings → Computer → Browser: what the chats' browser starts with.
+            "browserSettings" => {
+                let mut frame = json!({ "type": "browserSettings", "available": self.cloud_browser.is_some(), "key": session_key().is_ok() });
+                if let Some(change) = msg.get("set").filter(|v| v.is_object()) {
+                    if let Err(e) = crate::cloud_browser::change_settings(&self.opts.state, change) { frame["error"] = json!(e.to_string()); }
+                }
+                frame["settings"] = crate::cloud_browser::settings(&self.opts.state);
+                let _ = self.tx.send(Ev::Send(self.origin, frame));
+            }
             "agentAccounts" => {
                 let (tx, to, state) = (self.tx.clone(), self.origin, self.opts.state.clone());
                 tokio::spawn(async move { let _ = tx.send(Ev::Send(to, crate::accounts::frame(&state).await)); });
@@ -2027,7 +2037,7 @@ impl Hub {
         });
         // The relay token goes in on stdin, or in an owner-only file, never on argv.
         let mut servers = json!({ "mac": server("mac"), "browser": server("browser") });
-        if let Some(cb) = &self.cloud_browser { servers["camoufox"] = cb.clone(); }
+        if let Some(cb) = &self.cloud_browser { servers[crate::cloud_browser::NAME] = cb.clone(); }
         for (name, own) in self.bot_servers(id) { servers[name] = own; }
         if let Some(s) = self.sessions.get_mut(id).filter(|s| acp::AGENTS.contains(&s.agent.as_str())) {
             // Reuse the host's chat, permission and replay channels. No CLI process or

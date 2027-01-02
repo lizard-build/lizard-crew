@@ -70,6 +70,8 @@ pub struct Relay {
     pub exe: PathBuf,
     pub socket: PathBuf,
     pub token: String,
+    /// The cloud browser's server, as Codex has it (cloud_browser.rs).
+    pub cloud_browser: Option<Value>,
 }
 
 pub struct Options {

@@ -128,7 +128,7 @@ sedi '/^  function renderSettingsConnection() {$/,/^  }$/d
     s/ + " in the cloud sandbox"//
   }
   s/^        hostVersion = msg.version || 0;$/        hostVersion = msg.version || 0; botHostReady(msg);/
-  s/^      case "ownModels": case/      case "agentAccounts": botTakeAccounts(msg); break;\
+  s/^      case "ownModels": case/      case "agentAccounts": botTakeAccounts(msg); break; case "browserSettings": botTakeBrowser(msg); break;\
       case "limits": botLimitsHear(msg); break;\
       case "ownModels": case/' "$PANEL_JS"
 for hook in '  function renderSettings() { botRenderSettings(); }' 'settingsTab = botSettingsStart();' 'hostVersion = msg.version || 0; botHostReady(msg);' 'case "agentAccounts": botTakeAccounts(msg); break;' 'case "limits": botLimitsHear(msg); break;'; do

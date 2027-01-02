@@ -90,9 +90,10 @@ The user may approve or refuse each action on the Mac; a refusal is final for th
 When the Mac is not connected those tools fail at once: continue with what you can do here and say what you could not. \
 Only /workspace (and ~/.claude, ~/.config, ~/.ssh) survive if this sandbox is replaced; keep projects in /workspace.";
 
-const CLOUD_BROWSER: &str = "The mcp__camoufox__* tools drive a browser in this sandbox: Camoufox, a Firefox that hides automation, on the sandbox's desktop. It goes out through the sandbox's proxy when the user set one, and it works whether or not the Mac is on. \
-Use it for ordinary web work: reading pages, searching, filling forms, sites that block bots. Use Chrome on the Mac (mcp__browser__*) only when the task needs the user's own sign-ins there or the user asks for their Chrome. \
-navigate, click, type and the other actions answer with the page's snapshot, whose elements carry refs (ref=e12): pass ref to click, type, hover and select; take a new snapshot when a ref no longer works. Its profile keeps sign-ins and cookies between chats.";
+const CLOUD_BROWSER: &str = "The mcp__cloud_browser__* tools drive a cloud browser that hides automation; it works whether or not the Mac is on. Where the account has Lizard Browsers (the tools browser, proxy, profiles, places and downloads are there) it is a Lizard Browser: Chrome on a machine of its own that solves CAPTCHAs by itself and can go out from a home IP in a country the site expects. Else it is Camoufox, a Firefox on this sandbox's desktop. \
+Use it for ordinary web work: reading pages, searching, filling forms, sites that block bots, and for looking at what runs here (http://localhost:<port> in it is this sandbox). Use Chrome on the Mac (mcp__browser__*) only when the task needs the user's own sign-ins there or the user asks for their Chrome. \
+navigate, click, type and the other actions answer with the page's snapshot, whose elements carry refs (ref=e12): pass ref to click, type, hover and select; take a new snapshot when a ref no longer works. All chats share one browser whose profile keeps sign-ins and cookies, each chat in its own tab; it starts with the first call and stops by itself when idle. \
+A Lizard Browser costs the user money by the hour, and a home IP by the GB: launch another one only when the task needs a different country, size or profile, or real parallel work, stop it when done, and go back to proxy direct once a site no longer needs a home IP. When a site wants a sign-in or a code only the user has, give them the live view link from browser info as a Markdown link and wait: they do it there by hand. That link and the CDP address open the browser to anyone who has them: give them to the user only.";
 
 /// What the agent builds on Lizard goes in the workspace the app made. Part of every chat's
 /// system prompt, so a user can't lose it by editing CLAUDE.md.
@@ -174,7 +175,7 @@ mod tests {
     #[test]
     fn briefing() {
         let p = system_prompt(true, false);
-        assert!(!p.contains("mcp__camoufox__") && system_prompt(false, true).contains("mcp__camoufox__"));
+        assert!(!p.contains("mcp__cloud_browser__") && system_prompt(false, true).contains("mcp__cloud_browser__"));
         assert!(p.contains("mcp__mac__") && p.contains("Lizard Sandboxes") && p.contains("A2UI") && p.contains("--schedule-name") && p.contains("codex exec"));
         assert!(!system_prompt(false, false).contains("Lizard Sandboxes"));
     }

@@ -198,7 +198,7 @@ fn servers(given: &Value) -> Value {
         s["description"] = json!(match name.as_str() {
             "mac" => "The user's Mac: run a shell command or AppleScript there, see the screen, click, type, open apps, copy files",
             "browser" => "Chrome on the user's Mac, with the user's sign-ins: tabs, page text, clicks, forms",
-            "camoufox" => "A browser in this sandbox: open pages, search the web, read, click, type",
+            "cloud_browser" => "A cloud browser: open pages and http://localhost of this sandbox, search the web, read, click, type, sites that block bots, home IPs by country, CAPTCHAs, saved sign-ins, downloads",
             _ => "Tools",
         });
     }

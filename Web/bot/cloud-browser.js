@@ -1,7 +1,8 @@
 "use strict";
-// The sandbox for the cloud browser (Camoufox, the desktop-camoufox template; the host serves it
-// to Claude as the MCP server "camoufox") and the sandbox's proxy. Loaded after cloud.js and
-// /bot/sandbox.js, on the Mac and on a phone.
+// The cloud browser: the sandbox's template and proxy, and the account's Lizard Browsers for
+// Settings → Computer (the host serves the browser to the agents as the MCP server
+// "cloud_browser": a Lizard Browser where the account has them, else Camoufox from the
+// desktop-camoufox template). Loaded after cloud.js and /bot/sandbox.js, on the Mac and on a phone.
 //
 //   template  a new sandbox starts from desktop-camoufox where the region has it (config.js).
 //             A sandbox from another image moves to it once: when it is connected and no chat
@@ -81,6 +82,19 @@
     input.addEventListener("change", save);
   }
   globalThis.__botProxy = { shown, set: setProxy, mount };
+
+  // ---- Lizard Browsers ------------------------------------------------------------------------
+  // null: this account has none (the API answers 404), or nobody is signed in.
+  const ofProject = () => (state().projectId ? "projectId=" + encodeURIComponent(state().projectId) : "");
+  globalThis.__botBrowsers = {
+    async load() {
+      const list = await api("GET", "/api/browsers?status=running&limit=20&" + ofProject()).catch((e) => { if ([401, 403, 404].includes(e.status)) return null; throw e; });
+      if (!list) return null;
+      const [places, ips] = await Promise.all([api("GET", "/api/browsers/countries").catch(() => ({})), api("GET", "/api/browser-ips?" + ofProject()).catch(() => ({}))]);
+      return { running: list.browsers || [], countries: places.countries || [], pricePerGb: places.pricePerGb, ips: (ips.ips || []).filter((i) => i.status === "active") };
+    },
+    stop: (id) => api("DELETE", `/api/browsers/${encodeURIComponent(id)}`),
+  };
 
   // ---- moving to the template -----------------------------------------------------------------
   let phase = "", running = 0, checked = false;

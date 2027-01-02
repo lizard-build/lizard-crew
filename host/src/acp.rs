@@ -497,7 +497,7 @@ async fn start(agent: &str, state: &Path, cwd: &Path, listing: bool) -> Result<(
 /// The kernel watches the thread that starts the agent, not the process: only the runtime's own
 /// threads will do (tokio::spawn), as those of spawn_blocking end after ten idle seconds.
 /// Linux only, as the sandbox is; on a Mac the host runs for tests.
-fn end_with_host(#[allow(unused_variables)] cmd: &mut Command) {
+pub(crate) fn end_with_host(#[allow(unused_variables)] cmd: &mut Command) {
     #[cfg(target_os = "linux")]
     {
         let host = std::process::id() as libc::pid_t;
