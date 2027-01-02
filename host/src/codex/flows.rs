@@ -78,7 +78,7 @@ impl Ack {
 fn developer_instructions(st: &State) -> String {
     let skill = st.skill_root.as_ref().map(|r| r.join("lizard").join("SKILL.md").exists()).unwrap_or(false);
     // ChatGPT's own habits (files in /mnt/data, sandbox: links) don't hold in this sandbox.
-    format!("{}\n\n{}", crate::briefing::system_prompt(skill, false), include_str!("../hints/codex-files.txt").trim())
+    format!("{}\n\n{}", crate::briefing::system_prompt(skill, st.relay.as_ref().is_some_and(|r| r.cloud_browser.is_some())), include_str!("../hints/codex-files.txt").trim())
 }
 
 /// The Mac and browser tools for one relay session: the daemon's own MCP server, as claude has
@@ -90,7 +90,9 @@ fn mcp_servers(st: &State, session: &str) -> Option<Value> {
         "args": ["mcp", "--toolset", toolset, "--session", session, "--socket", relay.socket],
         "env": { "LIZARD_BOT_RELAY_TOKEN": relay.token },
     });
-    Some(json!({ "mac": server("mac"), "browser": server("browser") }))
+    let mut all = json!({ "mac": server("mac"), "browser": server("browser") });
+    if let Some(cb) = &relay.cloud_browser { all[crate::cloud_browser::NAME] = cb.clone(); }
+    Some(all)
 }
 
 /// The servers every chat has, and the chat's own.

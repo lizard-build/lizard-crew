@@ -52,7 +52,8 @@ impl Harness {
         let (tx, rx) = mpsc::unbounded_channel();
         let opts = Options {
             codex: Some(fake),
-            relay: Some(Relay { exe: "/usr/local/bin/lizard-bot-host".into(), socket: "/tmp/lizard-bot-8790.sock".into(), token: "relay-token".into() }),
+            relay: Some(Relay { exe: "/usr/local/bin/lizard-bot-host".into(), socket: "/tmp/lizard-bot-8790.sock".into(), token: "relay-token".into(),
+                cloud_browser: Some(json!({ "url": "http://127.0.0.1:8793/mcp", "http_headers": { "Authorization": "Bearer t" } })) }),
             skill_root: None,
             codex_home: home.clone(),
             env: vec![("FAKE_CODEX_LOG".into(), log.to_string_lossy().into_owned()), ("FAKE_CODEX_HOME".into(), home.to_string_lossy().into_owned())],
@@ -194,6 +195,7 @@ async fn start_prompt_and_stream() {
     assert!(start["developerInstructions"].as_str().unwrap().contains("A2UI"));
     let browser = &start["config"]["mcp_servers"]["browser"];
     assert_eq!(browser["env"]["LIZARD_BOT_RELAY_TOKEN"], "relay-token");
+    assert_eq!(start["config"]["mcp_servers"]["cloud_browser"]["url"], "http://127.0.0.1:8793/mcp");
     let args: Vec<&str> = browser["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
     assert_eq!(&args[..3], ["mcp", "--toolset", "browser"]);
     let session = args[4].to_owned();

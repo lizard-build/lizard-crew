@@ -242,7 +242,7 @@ if (scenario === "bots") writeFileSync(join(state, "config.json"), JSON.stringif
 let hostLog = "";
 const startHost = async () => {
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
-  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, LIZARD_BOTS_DIR: join(tmp, "bots"), CLAUDE_CODE_TMPDIR: tmp, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: (scenario === "bots" ? join(ROOT, "Web/test/bots-bin") + ":" : "") + (scenario === "sleep" ? join(home, "bin") + ":" : "") + (LIVE ? "" : join(ROOT, "Web/test/bin") + ":") + process.env.PATH },
+  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, LIZARD_CLOUD_BROWSER: "1", LIZARD_BOTS_DIR: join(tmp, "bots"), CLAUDE_CODE_TMPDIR: tmp, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: (scenario === "bots" ? join(ROOT, "Web/test/bots-bin") + ":" : "") + (scenario === "sleep" ? join(home, "bin") + ":" : "") + (LIVE ? "" : join(ROOT, "Web/test/bin") + ":") + process.env.PATH },
   stdio: ["ignore", "pipe", "pipe"],
 });
 host.stdout.on("data", (d) => { hostLog += d; });
@@ -442,6 +442,14 @@ const pageScript = `
     }
     if (p === "/api/sandboxes/limits") return json({ tier: "enterprise", limits: null });
     if (p === "/api/billing/subscription") return json({ plan: "enterprise", status: "active" });
+    // Lizard Browsers: one runs; sessionStorage.noBrowsers = an account without them.
+    if (p.startsWith("/api/browsers") && sessionStorage.noBrowsers) return json({ error: "Not found" }, 404);
+    if (p === "/api/browsers/countries") return json({ countries: [{ code: "us", name: "United States" }, { code: "de", name: "Germany" }], pricePerGb: 2.99 });
+    if (p === "/api/browser-ips") return json({ ips: [{ id: "ip_1", ip: "198.51.100.4", country: "us", status: "active" }] });
+    if (p === "/api/browsers/br-1" && m === "DELETE") { sessionStorage.browserStopped = "1"; return json({ status: "stopped" }); }
+    if (p === "/api/browsers") return json({ browsers: sessionStorage.browserStopped ? [] : [{ id: "br-1", status: "running", size: "medium", country: "de", profileName: "Crew",
+      liveUrl: "https://br-1-9223.sandbox.us-east-1.onlizard.com/live", browserCost: 0.0123, proxyCost: 0.004 }] });
+    if (/session-key$/.test(p)) return json({ sessionKey: true, scope: "project" });
     if (p === "/api/sandboxes" && m === "POST") return json({ error: "the test never makes a sandbox" }, 500);
     // Claude's sign-in on the project's Agents page (Web/bot/worker.js).
     if (p === "/api/projects/p1/agents/credentials/claude/login" && m === "POST") return json({ loginId: "login-1", url: "https://claude.ai/oauth/authorize?test=1" });
@@ -1420,6 +1428,29 @@ const scenarios = {
       const asked = await evaluate("window.updates.join()");
       if (asked !== "ask,now") throw Error(asked);
     });
+    await step("Computer: what the chats' browser starts with, and the one that runs", async () => {
+      // This computer has no key: the button asks Lizard for one, which writes it on the computer.
+      await openSettingsAt("Computer");
+      await says("needs a Lizard key");
+      await screenshot("set-browser-key");
+      mkdirSync(join(home, ".lizard"), { recursive: true }); writeFileSync(join(home, ".lizard/config.json"), JSON.stringify({ credentials: { accessToken: "k" } }));
+      await press("Turn on");
+      if (!await evaluate(`window.__lizardCalls.some((c) => c.startsWith("POST") && c.includes("/session-key"))`)) throw Error("No key was asked for");
+      await says("Crew");
+      await says("Germany · medium · $0.016 so far");
+      const pick = (k, v) => evaluate(`(() => { const s = document.querySelector('[data-key="v:${k}"]'); s.value = ${JSON.stringify(v)}; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+      const saved = () => { try { return JSON.parse(readFileSync(join(state, "browser.json"), "utf8")); } catch { return {}; } };
+      const until = async (f, what) => { for (let i = 0; i < 60; i++) { if (f(saved())) return; await sleep(50); } throw Error(what + ": " + JSON.stringify(saved())); };
+      await pick("Goes out from", "de"); await until((s) => s.country === "de", "The country was not kept");
+      await pick("Goes out from", "ip:ip_1"); await until((s) => s.staticIp === "ip_1" && !s.country, "The static IP was not kept");
+      await pick("Browser size", "large"); await evaluate(`document.querySelector('[data-key="s:Solve CAPTCHAs"]').click()`);
+      await until((s) => s.size === "large" && s.solveCaptchas === false && s.staticIp === "ip_1", "Not all was kept");
+      await evaluate(`document.querySelector('[data-key="v:Goes out from"]').closest(".settings-section").scrollIntoView({ block: "center" })`);
+      await sleep(200); await screenshot("set-browser");
+      if (await evaluate(`document.querySelector('#settings-body a[href*="/live"]').textContent.trim()`) !== "Watch") throw Error("No live view");
+      await press("Stop");
+      await waitFor(`!document.querySelector('[data-key="br:br-1"]')`, 5000);
+    });
     await step("Computer: a bigger size asks first; Cancel and Escape leave it", async () => {
       await openSettingsAt("Computer");
       await says("Running");
@@ -1443,7 +1474,7 @@ const scenarios = {
       await key("Escape");
       if (/undo it/.test(await at())) throw Error("Escape left the question");
       if (await evaluate(`document.getElementById("settings-overlay").classList.contains("hidden")`)) throw Error("Escape closed the window");
-      if (await evaluate(`window.__lizardCalls.some((c) => c.startsWith("DELETE") || c.includes("/resize"))`)) throw Error("Did it without a yes");
+      if (await evaluate(`window.__lizardCalls.some((c) => c.startsWith("DELETE") && !c.includes("/api/browsers/") || c.includes("/resize"))`)) throw Error("Did it without a yes");
     });
     await step("Agents: who is signed in, and Claude's instructions a screen deeper", async () => {
       await openSettingsAt("Agents");

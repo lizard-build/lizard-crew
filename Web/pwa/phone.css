@@ -2297,6 +2297,8 @@ body { --inc-hat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/s
 .bot-set-ask { padding: 11px 12px 12px; background: rgba(255, 255, 255, 0.03); }
 .bot-set-ask-text { font-size: 12.5px; line-height: 1.45; color: var(--text-primary); }
 .bot-set-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.bot-set-row > .bot-set-acts { flex: 0 0 auto; align-items: center; gap: 12px; margin-top: 0; }
+.bot-set-note { padding-top: 8px; }
 .bot-set-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; padding-top: 2px; }
 .bot-set-links a { padding: 4px 0; font-size: 12px; color: var(--text-tertiary); text-decoration: none; }
 .bot-set-links a:hover { color: var(--text-primary); }
@@ -2320,7 +2322,7 @@ body { --inc-hat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/s
 .lizard-phone .bot-set-btn { height: 44px; padding: 0 16px; border-radius: 11px; font-size: var(--fs-sub); }
 .lizard-phone .bot-set-link { min-height: 44px; }
 .lizard-phone .bot-set-ask { padding: 14px; }
-.lizard-phone .bot-set-acts .bot-set-btn { flex: 1 1 0; }
+.lizard-phone .bot-set-ask .bot-set-acts .bot-set-btn { flex: 1 1 0; }
 .lizard-phone .bot-set-row .cloud-select { min-height: 44px; padding-inline: 10px; font-size: 16px; }
 .lizard-phone .bot-set-row .settings-switch { margin-left: 8px; }
 /* A machine's size with its price has no room beside its name. */

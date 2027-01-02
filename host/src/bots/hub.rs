@@ -389,7 +389,7 @@ impl Hub {
         let mut s: Server = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
         s.name = bots::skill_name(&s.name).ok_or("Give the server a name in Latin letters.")?;
         (s.url, s.command) = (blank(s.url), blank(s.command));
-        if ["mac", "browser", "camoufox"].contains(&s.name.as_str()) { return Err("Lizard Crew has a server of this name.".into()); }
+        if ["mac", "browser", "cloud_browser", "camoufox"].contains(&s.name.as_str()) { return Err("Lizard Crew has a server of this name.".into()); }
         if s.url.is_some() == s.command.is_some() { return Err("Give the server's address or its command.".into()); }
         if s.url.as_deref().is_some_and(|u| !u.starts_with("https://") && !u.starts_with("http://")) { return Err("The address begins with https://.".into()); }
         if s.bots.is_null() { s.bots = json!("all"); }

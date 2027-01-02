@@ -288,10 +288,70 @@
       proxy));
     globalThis.__botProxy?.mount(proxy);
 
+    const browser = botSetBrowser();
+    if (browser) body.appendChild(browser);
+
     body.appendChild(botSetGroup("Your Mac", botSetMac(), botSetSwitch("Use Chrome on your Mac", "Chats can read pages, click and type in your tabs while the Mac app is open.", st.browserAccess !== false, (on, sw) => c.run("browserAccess", { on }, sw))));
 
     body.appendChild(botSetGroup("", botSetRow("Delete everything", { sub: "The computer with all chats and files", side: botSetButton("Delete…", () => botAsk("delete"), "danger") }),
       botSetAsk === "delete" && botSetConfirm(`This deletes the computer, every chat and file on it, and its workspace on Lizard with everything in it. You can't undo it.`, "Delete everything", (b) => c.run("deleteAll", {}, b), true)));
+  }
+
+  // ---- Browser: what the chats' Lizard Browser starts with, and those that run ------------------
+  // From the host (host/src/cloud_browser.rs: browser.json) and from Lizard (Web/bot/cloud-browser.js).
+  // No group for an account without Lizard Browsers, or a host from before them.
+  let botBrowser = null, botBrowsers = null, botBrowserError = "", botBrowserStops = "", botBrowserKey = true;
+  function botTakeBrowser(msg) {
+    botBrowser = msg.available ? msg.settings || {} : null;
+    botBrowserKey = msg.key !== false;
+    if (msg.error) botBrowserError = msg.error;
+    botDrawComputer();
+  }
+  const botDrawComputer = () => { if (settingsOpen() && settingsTab === "cloud") renderSettings(); };
+  async function botLoadBrowsers() {
+    try { botBrowsers = await globalThis.__botBrowsers?.load() || null; } catch { return; }
+    botDrawComputer();
+  }
+  function botSetBrowser() {
+    if (!botBrowser || !botBrowsers) return null;
+    const problem = botBrowserError && el("div", "bot-set-ask bot-set-ask-text", botBrowserError);
+    // A computer made before the app asked for a key cannot start one (Web/bot/worker.js).
+    if (!botBrowserKey) {
+      return botSetGroup("Browser", botSetRow("Lizard Browsers", { sub: "Home IPs by country, CAPTCHA solving and a live view for your chats. This computer needs a Lizard key for its project first.",
+        side: botSetButton("Turn on", async () => {
+          botBrowserStops = "key"; renderSettings();
+          botBrowserError = await globalThis.__botCloudKey?.() || "";
+          botBrowserStops = "";
+          post({ type: "browserSettings" }); botDrawComputer();
+        }, "main", botBrowserStops === "key") }), problem);
+    }
+    const b = botBrowser, { countries, ips, running, pricePerGb } = botBrowsers;
+    const set = (change) => { Object.assign(b, change); post({ type: "browserSettings", set: change }); renderSettings(); };
+    const from = b.staticIp ? "ip:" + b.staticIp : b.country || "";
+    const name = (code) => countries.find((c) => c.code === code)?.name || String(code).toUpperCase();
+    const places = [["", "No proxy"], ...ips.map((i) => ["ip:" + i.id, `${i.ip} · your static IP`]), ...countries.map((c) => [c.code, c.name])];
+    if (!places.some(([v]) => v === from)) places.push([from, b.staticIp ? "A static IP that ended" : name(from)]);
+    const rows = running.map((r) => {
+      const acts = el("span", "bot-set-acts");
+      if (r.liveUrl) acts.append(botSetLink("Watch", r.liveUrl));
+      acts.append(botSetButton("Stop", async () => {
+        botBrowserStops = r.id; renderSettings();
+        try { await globalThis.__botBrowsers.stop(r.id); } catch (e) { botBrowserError = "Not stopped: " + (e?.message || e); }
+        botBrowserStops = ""; botLoadBrowsers();
+      }, "", botBrowserStops === r.id));
+      const spent = (r.browserCost || 0) + (r.proxyCost || 0);
+      return botSetRow(r.profileName || r.id, { side: acts, key: "br:" + r.id,
+        sub: [r.staticIp?.ip || (r.country ? name(r.country) : "No proxy"), r.size, `$${spent.toFixed(spent < 0.1 ? 3 : 2)} so far`].join(" · ") });
+    });
+    const group = botSetGroup("Browser",
+      botSetSelect("Goes out from", places, from, (v) => set(v.startsWith("ip:") ? { staticIp: v.slice(3), country: null, city: null } : { country: v || null, city: null, staticIp: null })),
+      botSetSelect("Browser size", [["small", "Small"], ["medium", "Medium"], ["large", "Large"], ["big", "Big"]], b.size || "medium", (v) => set({ size: v })),
+      botSetSelect("Stop when idle", [[5, "After 5 min"], [10, "After 10 min"], [30, "After 30 min"], [60, "After 1 hour"], [0, "Never"]], Number(b.idleMinutes ?? 10), (v) => set({ idleMinutes: Number(v) })),
+      botSetSwitch("Solve CAPTCHAs", "", b.solveCaptchas !== false, (on) => set({ solveCaptchas: on })),
+      ...rows,
+      problem);
+    group.appendChild(el("div", "bot-set-sub bot-set-note", `Changes count from the browser's next start.${pricePerGb ? ` A home IP in a country costs $${pricePerGb} per GB.` : ""}`));
+    return group;
   }
 
   // ---- Agents ---------------------------------------------------------------------------------
@@ -389,6 +449,7 @@
     }
     c?.refresh();
     botAskAccounts();
+    if (connected && hostReady) { post({ type: "browserSettings" }); botLoadBrowsers(); }
     botFindNewest();
     return botOnPhone() ? "home" : "connection";
   }

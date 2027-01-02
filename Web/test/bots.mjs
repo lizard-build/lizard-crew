@@ -16,7 +16,7 @@ const flat = (v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fr
 const same = (a, b, what) => { if (JSON.stringify(flat(a)) !== JSON.stringify(flat(b))) throw new Error(`${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`); };
 const ok = (v, what) => { if (!v) throw new Error(what); return v; };
 
-let port = 18900 + Math.floor(Math.random() * 500);
+let port = 18900 + Math.floor(Math.random() * 500); // 10 apart: a host's cloud browser listens 3 above it
 async function world(env = {}) {
   const dir = mkdtempSync(join(tmpdir(), "crew-bots-")), state = join(dir, "state"), home = join(dir, "home"), bots = join(dir, "bots");
   for (const d of [state, home]) mkdirSync(d);
@@ -27,7 +27,7 @@ async function world(env = {}) {
   symlinkSync(pi, join(state, "pi"));
   const log = join(dir, "claude.log");
   writeFileSync(log, "");
-  const w = { dir, state, bots, port: port++, frames: [], pushes: [] };
+  const w = { dir, state, bots, port: port += 10, frames: [], pushes: [] };
   const start = async () => {
     w.host = spawn(HOST, ["serve", "--port", String(w.port), "--state", state], { stdio: "ignore",
       env: { PATH: `${join(ROOT, "Web/test/bots-bin")}:${process.env.PATH}`, HOME: home, LIZARD_BOTS_DIR: bots, BOTS_LOG: log, LIZARD_BOT_AGENTS: "off", LIZARD_BOT_IDLE_MS: "3600000", TMPDIR: dir, ...env } });
