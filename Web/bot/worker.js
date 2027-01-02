@@ -364,6 +364,14 @@
     book.chats.set(sessionId, { ...e, limit: { ...e.limit, at: on ? Math.max(e.limit.until, Date.now()) : null } });
     sendHost({ type: "chatLater", sessionId, on, at: Date.now() });
   };
+  // A chat looks after its pull request ({ repo, number }), or (null) no longer (Web/pwa/pull-watch.inc.js).
+  globalThis.__botWatch = (sessionId, pull) => {
+    const e = book.chats.get(sessionId);
+    if (!e) return;
+    const { watch, ...plain } = e;
+    book.chats.set(sessionId, pull ? { ...plain, watch: pull } : plain);
+    sendHost({ type: "chatWatch", sessionId, on: !!pull, ...pull, at: Date.now() });
+  };
   globalThis.__botForget = (item) => {
     if (!item?.sessionId) return;
     globalThis.__botPages?.drop((page) => page.sessionId === item.sessionId);
@@ -398,6 +406,12 @@
       if (m.type === "chatLater") {
         const limit = book.chats.get(m.sessionId)?.limit;
         if (!limit || !!limit.at === m.on || Date.now() - m.at > 120000) outbox.delete(key);
+        else if (!msg.delta) { try { hostPost?.(m); } catch (_) {} }
+        continue;
+      }
+      if (m.type === "chatWatch") {
+        const e = book.chats.get(m.sessionId);
+        if (!e || (e.watch?.number || 0) === (m.on ? m.number : 0) || Date.now() - m.at > 120000) outbox.delete(key);
         else if (!msg.delta) { try { hostPost?.(m); } catch (_) {} }
         continue;
       }

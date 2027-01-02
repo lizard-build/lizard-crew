@@ -41,7 +41,7 @@ pub async fn reply(id: &str, msg: &Value) -> Value {
         if let (Some(branch), Some(repo)) = tokio::join!(crate::git::branch_of(root), crate::git::origin_of(root)) {
             if let Some(repo) = github_repo(&repo) {
                 out["branch"] = json!(branch);
-                if let Some(found) = find(&repo, Of::Branch(&branch)).await {
+                if let Some(found) = find(&repo, Of::Branch(&branch), FRESH).await {
                     let pull = (str_of(&found, "main") != Some(branch.as_str())).then(|| found["pull"].clone()).unwrap_or(Value::Null);
                     for key in ["main", "can"] { out[key] = found[key].clone(); }
                     out["ok"] = json!(true);
@@ -57,7 +57,7 @@ pub async fn reply(id: &str, msg: &Value) -> Value {
     if out["pull"].is_null() {
         let known = &msg["known"];
         if let (Some(repo), Some(number)) = (str_of(known, "repo").filter(|r| is_repo(r)), known["number"].as_u64()) {
-            if let Some(found) = find(repo, Of::Number(number)).await.filter(|f| !f["pull"].is_null()) {
+            if let Some(found) = find(repo, Of::Number(number), FRESH).await.filter(|f| !f["pull"].is_null()) {
                 // Of another branch than the one that is checked out, or of no folder at all.
                 out["known"] = json!(true);
                 out["ok"] = json!(true);
@@ -71,8 +71,91 @@ pub async fn reply(id: &str, msg: &Value) -> Value {
     out
 }
 
+/// Something a person or a bot wrote on a pull request.
+#[derive(Clone, Debug, Default)]
+pub struct Word {
+    pub author: String,
+    pub body: String,
+    pub at: u64,
+    pub url: String,
+    /// The file and the line it is about.
+    pub place: String,
+    pub kind: &'static str,
+    pub review: bool,
+    /// From the account `gh` is signed in with: the user's, and the agent's too.
+    pub own: bool,
+    /// From someone who may change the repository. Of a bot, only what it says about the code: many
+    /// write a line about a preview after every push.
+    pub trusted: bool,
+}
+
+/// A pull request for its watch (pull_watch.rs): as the panel gets it, with `pushedAt`, and what
+/// was written there.
+pub async fn look(repo: &str, number: u64) -> Option<(Value, Vec<Word>)> {
+    let (owner, name) = repo.split_once('/')?;
+    let k = number.to_string();
+    const WHO: &str = "author{login __typename} authorAssociation body url";
+    let query = format!("query($o:String!,$n:String!,$k:Int!){{viewer{{login}} repository(owner:$o,name:$n){{isPrivate pullRequest(number:$k){{\
+        commits(last:1){{nodes{{commit{{committedDate}}}}}} comments(last:30){{nodes{{{WHO} createdAt}}}} reviews(last:20){{nodes{{{WHO} state submittedAt}}}} \
+        reviewThreads(last:50){{nodes{{isResolved comments(last:10){{nodes{{{WHO} createdAt path line}}}}}}}}}}}}}}");
+    let vars = [("o", owner), ("n", name), ("k", k.as_str())];
+    let (found, said) = tokio::join!(find(repo, Of::Number(number), Duration::ZERO), gh(&query, &vars));
+    let (mut pull, said) = (found?["pull"].take(), said?);
+    let p = &said["repository"]["pullRequest"];
+    if !pull.is_object() || !p.is_object() { return None; }
+    pull["pushedAt"] = json!(nodes(&p["commits"]).next().and_then(|c| ms(&c["commit"], "committedDate")));
+    Some((pull, words(p, str_of(&said["viewer"], "login").unwrap_or(""), said["repository"]["isPrivate"] == json!(true))))
+}
+
+fn words(p: &Value, viewer: &str, private: bool) -> Vec<Word> {
+    let word = |c: &Value, kind: &'static str, at: &str| {
+        let (author, bot) = (str_of(&c["author"], "login").unwrap_or("someone"), str_of(&c["author"], "__typename") == Some("Bot"));
+        let team = private || matches!(str_of(c, "authorAssociation"), Some("OWNER" | "MEMBER" | "COLLABORATOR"));
+        Word {
+            author: author.to_owned(), body: str_of(c, "body").unwrap_or("").trim().to_owned(), at: ms(c, at).unwrap_or(0), url: str_of(c, "url").unwrap_or("").to_owned(),
+            place: str_of(c, "path").map(|f| c["line"].as_u64().map_or_else(|| f.to_owned(), |l| format!("{f}:{l}"))).unwrap_or_default(),
+            kind, review: kind != "comment", own: author == viewer, trusted: if bot { kind != "comment" } else { team },
+        }
+    };
+    let mut all: Vec<Word> = nodes(&p["comments"]).map(|c| word(c, "comment", "createdAt")).collect();
+    for r in nodes(&p["reviews"]) {
+        let asks = str_of(r, "state") == Some("CHANGES_REQUESTED");
+        let mut w = word(r, if asks { "review that asks for changes" } else { "review" }, "submittedAt");
+        // A bot's summary of a review says nothing its lines do not.
+        if str_of(&r["author"], "__typename") == Some("Bot") { w.trusted = asks; }
+        all.push(w);
+    }
+    all.extend(nodes(&p["reviewThreads"]).filter(|t| t["isResolved"] != json!(true)).flat_map(|t| nodes(&t["comments"])).map(|c| word(c, "comment on a line", "createdAt")));
+    // An approval without a word asks for nothing.
+    all.retain(|w| w.at > 0 && (!w.body.is_empty() || w.kind == "review that asks for changes"));
+    all.sort_by_key(|w| w.at);
+    if all.len() > 20 { all.drain(..all.len() - 20); }
+    all
+}
+
+/// The failed checks (name, address) once none of them runs any more, and when the last one failed.
+pub fn failed(pull: &Value) -> Option<(Vec<(String, String)>, u64)> {
+    let all = pull["checks"].as_array()?;
+    if all.iter().any(|c| matches!(str_of(c, "state"), Some("run" | "wait"))) { return None; }
+    let bad: Vec<&Value> = all.iter().filter(|c| str_of(c, "state") == Some("bad") && c["cancelled"] != json!(true)).collect();
+    let of = |c: &Value, key| str_of(c, key).unwrap_or("").to_owned();
+    (!bad.is_empty()).then(|| (bad.iter().map(|c| (of(c, "name"), of(c, "url"))).collect(), bad.iter().filter_map(|c| c["end"].as_u64().or(c["start"].as_u64())).max().unwrap_or(0)))
+}
+
+/// Every check passed, and there are some.
+pub fn passed(pull: &Value) -> bool {
+    pull["conflicts"] != json!(true) && pull["checks"].as_array().is_some_and(|all| !all.is_empty() && all.iter().all(|c| str_of(c, "state") == Some("ok")))
+}
+
+/// When the checks that run are done, by the time they usually take (ten minutes when nobody
+/// knows); None when none runs.
+pub fn ends(pull: &Value, now: u64) -> Option<u64> {
+    pull["checks"].as_array()?.iter().filter(|c| matches!(str_of(c, "state"), Some("run" | "wait")))
+        .map(|c| c["start"].as_u64().unwrap_or(now) + c["usual"].as_u64().unwrap_or(600_000) + 20_000).max()
+}
+
 /// The repository's pull request, with how long its checks usually take while some still run.
-async fn find(repo: &str, of: Of<'_>) -> Option<Value> {
+async fn find(repo: &str, of: Of<'_>, fresh: Duration) -> Option<Value> {
     let (owner, name) = repo.split_once('/')?;
     let (key, pick, var) = match of {
         Of::Branch(b) => (format!("{repo} {b}"), "pullRequests(headRefName:$b,first:5,orderBy:{field:CREATED_AT,direction:DESC}){nodes{...P}}", ("b", b.to_owned())),
@@ -83,7 +166,7 @@ async fn find(repo: &str, of: Of<'_>) -> Option<Value> {
         releases(first:10,orderBy:{{field:CREATED_AT,direction:DESC}}){{nodes{{tagName url isDraft tagCommit{{oid}}}}}} {pick}}}}} \
         fragment P on PullRequest{{number title url state isDraft isCrossRepository mergeable mergeStateStatus reviewDecision updatedAt mergedAt closedAt baseRefName headRefName headRefOid additions deletions \
         commits(last:1){{nodes{{commit{{{CHECKS}}}}}}} mergeCommit{{oid {CHECKS}}}}}");
-    let answer = cached(key, FRESH, || async move { gh(&query, &[("o", owner), ("n", name), (var.0, &var.1)]).await }).await?;
+    let answer = cached(key, fresh, || async move { gh(&query, &[("o", owner), ("n", name), (var.0, &var.1)]).await }).await?;
     let mut found = shape(&answer["repository"])?;
     let runs = |list: &Value| list.as_array().is_some_and(|l| l.iter().any(|c| matches!(str_of(c, "state"), Some("run" | "wait"))));
     if runs(&found["pull"]["checks"]) || runs(&found["pull"]["after"]) {
@@ -198,7 +281,7 @@ fn github_repo(url: &str) -> Option<String> {
     is_repo(repo).then(|| repo.to_owned())
 }
 
-fn is_repo(repo: &str) -> bool {
+pub fn is_repo(repo: &str) -> bool {
     let word = |w: &str| !w.is_empty() && w.len() <= 100 && w.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
     repo.split_once('/').is_some_and(|(owner, name)| word(owner) && word(name))
 }
@@ -292,6 +375,32 @@ mod tests {
         add_usual(p, &json!({ "pulls": { "web": 100 }, "main": { "web": 200 } }));
         assert_eq!((p["checks"][0]["usual"].as_u64(), p["after"][0]["usual"].as_u64()), (Some(100), Some(200)));
         assert_eq!(found["can"], json!(true));
+    }
+
+    #[test]
+    fn what_was_written_counts_by_who_wrote_it() {
+        let by = |login: &str, kind: &str, team: &str, more: Value| {
+            let mut c = json!({ "author": { "login": login, "__typename": kind }, "authorAssociation": team, "body": "b", "url": "u", "createdAt": T4, "submittedAt": T4 });
+            for (k, v) in more.as_object().unwrap() { c[k] = v.clone(); }
+            c
+        };
+        let p = json!({
+            "comments": { "nodes": [by("me", "User", "OWNER", json!({})), by("eve", "User", "NONE", json!({})), by("preview", "Bot", "NONE", json!({}))] },
+            "reviews": { "nodes": [by("bob", "User", "MEMBER", json!({ "state": "APPROVED", "body": "" })), by("bob", "User", "MEMBER", json!({ "state": "CHANGES_REQUESTED", "body": "" })), by("ai", "Bot", "NONE", json!({ "state": "COMMENTED" }))] },
+            "reviewThreads": { "nodes": [
+                { "isResolved": false, "comments": { "nodes": [by("ai", "Bot", "NONE", json!({ "path": "a.rs", "line": 12 }))] } },
+                { "isResolved": true, "comments": { "nodes": [by("bob", "User", "MEMBER", json!({ "path": "b.rs", "line": null }))] } }] } });
+        let list = |private| super::words(&p, "me", private).into_iter().map(|w| format!("{} {} {}{}{}", w.author, w.kind, w.place, if w.trusted { "yes" } else { "no" }, if w.own { " own" } else { "" })).collect::<Vec<_>>();
+        assert_eq!(list(false), ["me comment yes own", "eve comment no", "preview comment no", "bob review that asks for changes yes", "ai review no", "ai comment on a line a.rs:12yes"]);
+        assert_eq!(list(true)[1], "eve comment yes", "in a private repository everyone was let in");
+    }
+
+    #[test]
+    fn knows_when_the_checks_are_over() {
+        let c = |state: &str, start: u64, usual: u64| json!({ "name": "x", "state": state, "start": start, "usual": usual });
+        assert_eq!(ends(&json!({ "checks": [c("ok", 1, 9), c("run", 1000, 60_000), c("run", 1000, 5_000)] }), 2000), Some(81_000));
+        assert_eq!(ends(&json!({ "checks": [c("ok", 1, 9)] }), 2000), None);
+        assert!(passed(&json!({ "checks": [c("ok", 1, 9)] })) && !passed(&json!({ "checks": [] })) && !passed(&json!({ "checks": [c("run", 1, 9)] })));
     }
 
     #[test]

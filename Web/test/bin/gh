@@ -1,12 +1,18 @@
 #!/usr/bin/env node
-// Stand-in for GitHub's command line: answers the host's two questions (host/src/pulls.rs) from
-// $HOME/gh.json, which a test writes ({ repository, usual }), and fails without that file, as gh
+// Stand-in for GitHub's command line: answers the host's questions (host/src/pulls.rs) from
+// $HOME/gh.json, which a test writes ({ repository, usual, said }), and fails without that file, as gh
 // does when nobody is signed in. Each question goes to $HOME/gh.log.
 const { appendFileSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const args = process.argv.slice(2).join("\n");
 let answers;
 try { answers = JSON.parse(readFileSync(join(process.env.HOME, "gh.json"), "utf8")); } catch { process.exit(4); }
+// What people wrote there, for the chat that watches it (host/src/pull_watch.rs).
+if (args.includes("reviewThreads")) {
+  const none = { nodes: [] }, said = { commits: none, comments: none, reviews: none, reviewThreads: none, ...answers.said };
+  process.stdout.write(JSON.stringify({ data: { viewer: { login: "me" }, repository: { isPrivate: false, pullRequest: said } } }));
+  process.exit(0);
+}
 const usual = args.includes("refs/heads/");
 appendFileSync(join(process.env.HOME, "gh.log"), (usual ? "usual" : args.split("\n").filter((a) => /^[onbk]=/.test(a)).join(" ")) + "\n");
 const { pullRequest, pullRequests, ...repository } = answers.repository;

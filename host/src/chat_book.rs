@@ -64,6 +64,36 @@ pub struct Stop {
     pub tries: u8,
 }
 
+/// The pull request a chat looks after (pull_watch.rs), and what of it the chat was told.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Watch {
+    pub repo: String,
+    pub number: u64,
+    pub since: u64,
+    /// The first look is done: what comes now is new.
+    pub first: bool,
+    /// The commits whose failed checks, whose conflicts and whose passed checks were told.
+    pub red: String,
+    pub clash: String,
+    pub green: String,
+    /// The newest comment that was told.
+    pub seen_at: u64,
+    /// When the chat's last turn ended, and when the user last wrote in it.
+    pub turn_at: u64,
+    pub asked_at: u64,
+    pub news_at: u64,
+    /// When the host looks next, and when the computer wakes for it.
+    pub next: u64,
+    pub due: u64,
+    /// Looks without news, prompts in a row, looks without an answer.
+    pub calm: u8,
+    pub turns: u8,
+    pub misses: u8,
+    /// What opens the chat again.
+    pub start: Value,
+}
+
 pub struct Book {
     path: PathBuf,
     /// By session id: { agent, sessionId, cwd, title, updatedAt }.
@@ -76,6 +106,8 @@ pub struct Book {
     marks: HashMap<String, Mark>,
     /// Chats that stopped at their plan's limit, by session id.
     stops: HashMap<String, Stop>,
+    /// Chats that look after a pull request, by session id.
+    watches: HashMap<String, Watch>,
     /// Conversations a chat left for a new one, old session id to new (Book::replace).
     moved: HashMap<String, (String, u64)>,
     /// The conversation each of these goes on from, with another agent (Book::take_over):
@@ -111,13 +143,14 @@ impl Book {
             .unwrap_or_default();
         let from = saved.get("from").and_then(Value::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
         let stops = saved.get("stops").cloned().and_then(|s| serde_json::from_value(s).ok()).unwrap_or_default();
-        Book { path, chats: HashMap::new(), names, removed, marks, stops, moved, from, own: HashSet::new(), loaded: false, changed: HashSet::new() }
+        let watches = saved.get("watches").cloned().and_then(|s| serde_json::from_value(s).ok()).unwrap_or_default();
+        Book { path, chats: HashMap::new(), names, removed, marks, stops, watches, moved, from, own: HashSet::new(), loaded: false, changed: HashSet::new() }
     }
 
     fn save(&self) {
         let moved: HashMap<&String, Value> = self.moved.iter().map(|(k, (to, at))| (k, json!([to, at]))).collect();
         let marks: HashMap<&String, Value> = self.marks.iter().map(|(k, m)| (k, json!(m.parts()))).collect();
-        let body = json!({ "names": self.names, "removed": self.removed, "marks": marks, "stops": self.stops, "moved": moved, "from": self.from });
+        let body = json!({ "names": self.names, "removed": self.removed, "marks": marks, "stops": self.stops, "watches": self.watches, "moved": moved, "from": self.from });
         let _ = write_private(&self.path, body.to_string().as_bytes());
     }
 
@@ -228,6 +261,24 @@ impl Book {
         self.stops.iter().filter(|(sid, _)| !self.chats.get(*sid).is_some_and(|c| self.is_removed(sid, u(c, "updatedAt"))))
     }
 
+    /// The chat looks after this pull request, or (None) no longer.
+    pub fn set_watch(&mut self, sid: &str, watch: Option<Watch>) {
+        if sid.is_empty() || self.watches.get(sid) == watch.as_ref() { return; }
+        let told = |w: Option<&Watch>| w.map(|w| (w.repo.clone(), w.number));
+        if told(self.watches.get(sid)) != told(watch.as_ref()) { self.changed.insert(sid.to_owned()); }
+        match watch {
+            Some(w) => { self.watches.insert(sid.to_owned(), w); }
+            None => { self.watches.remove(sid); }
+        }
+        self.save();
+    }
+    pub fn watch(&self, sid: &str) -> Option<&Watch> {
+        self.watches.get(sid)
+    }
+    pub fn watches(&self) -> impl Iterator<Item = (&String, &Watch)> {
+        self.watches.iter().filter(|(sid, _)| !self.chats.get(*sid).is_some_and(|c| self.is_removed(sid, u(c, "updatedAt"))))
+    }
+
     /// When the next snooze ends.
     pub fn next_back(&self) -> Option<u64> {
         self.marks.values().filter_map(|m| match m { Mark::Snoozed(until) => Some(*until), _ => None }).min()
@@ -238,10 +289,15 @@ impl Book {
         let due: Vec<String> = self.marks.iter().filter(|(_, m)| matches!(m, Mark::Snoozed(until) if *until <= now)).map(|(k, _)| k.clone()).collect();
         due.into_iter().filter_map(|sid| {
             self.set_mark(&sid, Some(Mark::Back(now)));
-            let chat = self.chats.get(&sid).filter(|c| !self.is_removed(&sid, u(c, "updatedAt")))?;
-            let title = self.names.get(&sid).cloned().unwrap_or_else(|| chat["title"].as_str().unwrap_or("").to_owned());
+            self.chats.get(&sid).filter(|c| !self.is_removed(&sid, u(c, "updatedAt")))?;
+            let title = self.title(&sid);
             Some((sid, title))
         }).collect()
+    }
+
+    /// What the list calls a chat; empty when it has no name.
+    pub fn title(&self, sid: &str) -> String {
+        self.names.get(sid).cloned().unwrap_or_else(|| self.chats.get(sid).and_then(|c| c["title"].as_str()).unwrap_or("").to_owned())
     }
 
     /// A chat left conversation `old` for `new` (an edit of its first prompt starts a new one,
@@ -268,6 +324,9 @@ impl Book {
         }
         if let Some(stop) = self.stops.remove(old) {
             self.stops.entry(new.to_owned()).or_insert(stop);
+        }
+        if let Some(watch) = self.watches.remove(old) {
+            self.watches.entry(new.to_owned()).or_insert(watch);
         }
         if let Some(from) = self.from.remove(old) {
             self.from.entry(new.to_owned()).or_insert(from);
@@ -328,6 +387,7 @@ impl Book {
         self.removed.insert(sid.clone(), now);
         self.marks.remove(&sid);
         self.stops.remove(&sid);
+        self.watches.remove(&sid);
         if self.removed.len() > REMOVED_MAX {
             let mut by_age: Vec<(String, u64)> = self.removed.iter().map(|(k, v)| (k.clone(), *v)).collect();
             by_age.sort_by_key(|(_, at)| *at);
@@ -365,6 +425,9 @@ impl Book {
         }
         if let Some(s) = self.stops.get(sid) {
             e["limit"] = json!({ "agent": s.agent, "window": s.window, "until": s.until, "at": s.at });
+        }
+        if let Some(w) = self.watches.get(sid) {
+            e["watch"] = json!({ "repo": w.repo, "number": w.number });
         }
         e
     }
@@ -539,6 +602,24 @@ mod tests {
         assert!(b.stop("d").is_none() && b.stop("b").is_none());
         b.remove("c", 1000);
         assert_eq!(b.stops().count(), 0);
+    }
+
+    #[test]
+    fn a_watch_stays_with_the_chat_whatever_its_agent() {
+        let mut b = book("watches");
+        b.load(vec![chat("a", "one", 100)]);
+        let w = Watch { repo: "o/n".into(), number: 7, ..Default::default() };
+        b.set_watch("a", Some(w.clone()));
+        assert_eq!(b.take_changes(&HashMap::new()).unwrap()["chats"][0]["watch"], json!({ "repo": "o/n", "number": 7 }));
+        // What the host keeps for itself is no news for the apps.
+        b.set_watch("a", Some(Watch { next: 5, turns: 1, ..w }));
+        assert!(b.take_changes(&HashMap::new()).is_none());
+        let mut b = Book::open(b.path.clone());
+        b.load(vec![chat("a", "one", 100)]);
+        b.take_over("d", "codex", json!({ "agent": "claude", "sessionId": "a", "cwd": "/workspace", "ask": "one" }));
+        assert!(b.watch("a").is_none() && b.watch("d").is_some_and(|w| w.turns == 1));
+        b.remove("d", 1000);
+        assert_eq!(b.watches().count(), 0);
     }
 
     #[test]
