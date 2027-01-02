@@ -179,7 +179,7 @@
 
   function botAcpComposer(chat) {
     const acp = botAcp(chat.harness);
-    const fixed = acp && !botAcpControls(chat.harness);
+    const fixed = acp && !botAcpControls(chat.harness) && !botOverMay(chat);
     document.body.classList.toggle("bot-acp", acp);
     document.body.classList.toggle("bot-acp-fixed", fixed);
     els.modelBtn.disabled = fixed;

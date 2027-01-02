@@ -359,7 +359,7 @@
     closeSettings();
     let chat = chats.get(activeId);
     if (!chat || botFace(chat) !== id || chat.turnRunning) {
-      if (chat && !chat.turnRunning) botChooseHarness(chat, id);
+      if (chat && !chat.turnRunning) botChooseHarness(chat, id, null, true);
       chat = chats.get(activeId);
       if (!chat || botFace(chat) !== id || chat.turnRunning) { createChat({ where: defaultWhere(), cwd: defaultCwd(), harness: id }); chat = chats.get(activeId); }
     }

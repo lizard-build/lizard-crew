@@ -101,6 +101,8 @@ pub struct HistoryRequest {
     /// The `revision` of the newest page the app kept (`ifRevision`): when the file is still that
     /// one, the answer is `unchanged` with no events, and the app shows its own copy.
     pub kept: Option<String>,
+    /// The chat's agent changed: how this conversation stands to the others it went on from (join).
+    pub join: Value,
 }
 
 impl HistoryRequest {
@@ -118,7 +120,38 @@ impl HistoryRequest {
             bytes: msg.get("pageBytes").and_then(Value::as_u64).map(|b| b.clamp(MIN_PAGE_BYTES, PAGE_BYTES)),
             after: msg.get("afterRevision").and_then(Value::as_str).filter(|s| s.len() <= 100).map(str::to_owned),
             kept: msg.get("ifRevision").and_then(Value::as_str).filter(|s| s.len() <= 100).map(str::to_owned),
+            join: msg.get("join").cloned().unwrap_or(Value::Null),
         }
+    }
+}
+
+/// A page of a chat that changed its agent (handoff.rs): the conversations it went through read as
+/// one, the newest first. `join`, which the host adds to the question (inbox.rs): { shown: the
+/// conversation the app asked about; at: the one this page is from, when it is an older one
+/// { agent, sessionId, cwd }; from: the one before it }. After a conversation's first page comes the
+/// one before it, by a cursor that names it.
+pub fn join(page: &mut Value, join: &Value) {
+    if join.is_null() {
+        return;
+    }
+    let (at, from) = (join.get("at").filter(|v| !v.is_null()), join.get("from").filter(|v| !v.is_null()));
+    let to = |c: &Value, cursor: Value| json!({ "kind": "earlier", "agent": c["agent"], "sessionId": c["sessionId"], "cwd": c["cwd"], "cursor": cursor });
+    page["sessionId"] = join["shown"].clone();
+    let next = page.get("nextCursor").cloned().unwrap_or(Value::Null);
+    page["nextCursor"] = match (next.is_null(), at, from) {
+        (true, _, Some(from)) => to(from, Value::Null),
+        (false, Some(at), _) => to(at, next),
+        _ => next,
+    };
+    if at.is_none() {
+        return;
+    }
+    // Its turns are not this conversation's: no edit can cut it there.
+    if let Some(p) = page.as_object_mut() {
+        for key in ["totalTurns", "revision"] { p.remove(key); }
+    }
+    for ev in page.get_mut("events").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
+        ev.remove("historyTurnIndex");
     }
 }
 
@@ -403,6 +436,7 @@ fn page(indexes: &Indexes, req: &HistoryRequest, file: Option<PathBuf>) -> Vec<V
     let Some(file) = file else {
         reply["events"] = json!([]);
         reply["missing"] = json!(true);
+        join(&mut reply, &req.join);
         return vec![reply];
     };
     let turns = if req.recent && req.cursor.is_null() { 3 } else { PAGE_TURNS };
@@ -430,12 +464,14 @@ fn page(indexes: &Indexes, req: &HistoryRequest, file: Option<PathBuf>) -> Vec<V
             if let Some(n) = page.total_turns {
                 reply["totalTurns"] = json!(n);
             }
-            split_page(reply, req)
+            join(&mut reply, &req.join);
+            split_page(reply)
         }
         Err(e) => {
             log!("transcript page failed {}: {e}", file.display());
             reply["events"] = json!([]);
             reply["error"] = json!(e.to_string());
+            join(&mut reply, &req.join);
             vec![reply]
         }
     }
@@ -635,7 +671,7 @@ fn read_span(f: &File, from: u64, to: u64) -> io::Result<Vec<u8>> {
 
 /// A page as frames: whole when it fits one message, else pieces of its JSON that the panel
 /// joins and parses.
-fn split_page(page: Value, req: &HistoryRequest) -> Vec<Value> {
+fn split_page(page: Value) -> Vec<Value> {
     let text = page.to_string();
     if text.len() <= MAX_FRAME {
         return vec![page];
@@ -645,8 +681,8 @@ fn split_page(page: Value, req: &HistoryRequest) -> Vec<Value> {
     parts
         .iter()
         .enumerate()
-        .map(|(index, part)| json!({ "type": "transcriptPart", "id": req.id, "sessionId": req.session_id,
-            "requestId": req.request_id, "index": index, "total": total, "text": part }))
+        .map(|(index, part)| json!({ "type": "transcriptPart", "id": page["id"], "sessionId": page["sessionId"],
+            "requestId": page["requestId"], "index": index, "total": total, "text": part }))
         .collect()
 }
 
@@ -923,7 +959,7 @@ fn is_turn_content(content: Option<&Value>) -> bool {
 
 /// The text with Claude Code's wrappers (`<system-reminder>…</system-reminder>` and the like,
 /// with the newlines after them) taken out. An unclosed wrapper stays.
-fn strip_synthetic(s: &str) -> String {
+pub fn strip_synthetic(s: &str) -> String {
     let mut out = String::new();
     let mut i = 0;
     'scan: while let Some(off) = s[i..].find('<') {
@@ -1656,6 +1692,38 @@ mod tests {
         let page = read_page(&Indexes::new(), &path, &Value::Null).unwrap();
         assert_eq!(numbers(&page.events), (2u64..=31).collect::<Vec<_>>());
         assert_eq!(page.next, Some(1));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_chats_conversations_read_as_one() {
+        let d = dir("agents");
+        let (old, new) = (d.join("old.jsonl"), d.join("new.jsonl"));
+        write(&old, &(0..70).flat_map(|i| [user(&format!("q{i}")), reply("a")]).collect::<Vec<_>>());
+        write(&new, &[user("later"), reply("b")]);
+        let indexes = Indexes::new();
+        let from = json!({ "agent": "claude", "sessionId": "old", "cwd": "/w", "ask": "q0" });
+        let ask = |cursor: Value, join: Value, file: &Path| {
+            let mut r = req(cursor);
+            r.join = join;
+            page(&indexes, &r, Some(file.to_owned())).remove(0)
+        };
+        // The newest conversation first; above it the one before, by name.
+        let p = ask(Value::Null, json!({ "shown": "s", "from": from }), &new);
+        assert_eq!((&p["nextCursor"], &p["totalTurns"]), (&json!({ "kind": "earlier", "agent": "claude", "sessionId": "old", "cwd": "/w", "cursor": null }), &json!(1)));
+        let at = json!({ "shown": "s", "at": { "agent": "claude", "sessionId": "old", "cwd": "/w" } });
+        let p = ask(p["nextCursor"]["cursor"].clone(), at.clone(), &old);
+        assert_eq!((&p["sessionId"], &p["nextCursor"]["sessionId"], &p["nextCursor"]["cursor"]["kind"]), (&json!("s"), &json!("old"), &json!("claude")));
+        assert!(p.get("totalTurns").is_none() && p.get("revision").is_none() && p["events"].as_array().unwrap().iter().all(|e| e.get("historyTurnIndex").is_none()));
+        let mut cursor = p["nextCursor"]["cursor"].clone();
+        let mut pages = 1;
+        while !cursor.is_null() { let p = ask(cursor, at.clone(), &old); cursor = p["nextCursor"]["cursor"].clone(); pages += 1; }
+        assert!(pages > 1);
+        // Its file is gone: the one before it is still there to read.
+        let mut r = req(Value::Null);
+        r.join = json!({ "shown": "s", "at": { "agent": "grok", "sessionId": "x" }, "from": from });
+        let p = page(&indexes, &r, None).remove(0);
+        assert_eq!((&p["missing"], &p["nextCursor"]["sessionId"]), (&json!(true), &json!("old")));
         std::fs::remove_dir_all(d).unwrap();
     }
 

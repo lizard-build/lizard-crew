@@ -197,6 +197,47 @@ body[data-page] #chat-shell > :not(.bot-page) { visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) { .bot-card, .bot-col { transition: none; } }
 
+/* ---- the chat list's groups (inbox.inc.js, app.js __botListGroups) ------------------------------ */
+.bot-list-head { display: flex; align-items: center; flex: none; min-height: 28px; padding: 8px 10px 2px; color: var(--text-tertiary); font-size: 12px; line-height: 18px; }
+.chat-menu-list > .bot-list-head:first-child, #first-list > .bot-list-head:first-child { padding-top: 0; }
+.lizard-phone .bot-list-head { min-height: 36px; padding: 12px 12px 4px; font-size: var(--fs-sub); }
+.bot-list-back { gap: 6px; width: 100%; padding-left: 6px; border: 0; border-radius: 8px; background: none; color: var(--text-secondary); font: 500 13px/20px var(--font-family); text-align: left; cursor: pointer; }
+.chat-menu-list > .bot-list-back:first-child { min-height: 36px; padding-block: 0; }
+.bot-list-back:hover { color: var(--text-primary); }
+.bot-list-back svg { width: 16px; height: 16px; flex: none; }
+.lizard-phone .bot-list-back { font-size: var(--fs-body); }
+/* Snoozed and Done stay at the list's end while it scrolls. */
+.bot-list-foot { position: sticky; bottom: 0; z-index: 1; display: flex; flex: none; gap: 2px; margin-top: auto; padding: 8px 0; background: #1b1b1b; }
+.bot-list-foot button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--text-secondary); font: 400 13px var(--font-family); cursor: pointer; }
+.bot-list-foot button:hover { background: rgba(255, 255, 255, 0.06); color: var(--text-primary); }
+.bot-list-foot button span { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.lizard-phone .bot-list-foot { bottom: 0; background: linear-gradient(transparent, #000 30%); }
+.lizard-phone .bot-list-foot button { height: 44px; padding: 0 12px; font-size: var(--fs-body); }
+.bot-row-until { flex: none; margin-left: auto; color: var(--text-tertiary); font-size: 12px; }
+/* Under the mouse the row's two buttons take the dot's place. */
+.bot-row-signs { display: none; order: 6; flex: none; gap: 2px; margin-right: -4px; }
+.chat-menu-item:is(:hover, :focus-within):not(.editing) .bot-row-signs { display: inline-flex; }
+.lizard-desk .chat-menu-item:hover:not(.editing):has(.bot-row-signs) :is(.chat-menu-dot, .bot-row-until) { display: none; }
+.bot-row-signs button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-secondary); cursor: pointer; }
+.bot-row-signs button:hover { background: rgba(255, 255, 255, 0.1); color: var(--text-primary); }
+.bot-row-signs svg { width: 16px; height: 16px; }
+.lizard-desk .phone-row-menu-list:has(small) { width: max-content; min-width: 180px; }
+.phone-row-menu-item small { margin-left: auto; padding-left: 20px; white-space: nowrap; color: var(--text-tertiary); font-size: 0.86em; }
+
+/* ---- another agent in the same chat (handoff.inc.js) ---- */
+.bot-over { align-self: stretch; display: flex; align-items: center; gap: 12px; max-width: none; margin: 4px 0; color: var(--text-secondary); font: 400 13px/20px var(--font-family); user-select: none; -webkit-user-select: none; }
+.bot-over::before, .bot-over::after { content: ""; flex: 1; height: 1px; background: rgba(255, 255, 255, 0.1); }
+.bot-over span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* The other agents, under the models of this one. */
+body .model-menu.bot-over-menu .model-list { max-height: min(400px, calc(var(--model-menu-room, 75dvh) - 200px)); }
+.bot-over-head { margin-top: 6px; padding: 10px 8px 6px; border-top: 1px solid rgba(255, 255, 255, 0.1); color: var(--text-secondary); font: 500 12px/16px var(--font-family); }
+.bot-over-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+body .bot-over-pick .branch-item { min-width: 0; margin: 0; gap: 10px; padding: 8px 9px; }
+.bot-over-pick :is(.branch-item-name, .branch-item-ic) { color: var(--text-primary); }
+.lizard-phone .bot-over-head { padding: 12px 12px 6px; font-size: 13px; }
+.lizard-phone .bot-over-pick .branch-item { min-height: 46px; padding: 11px 12px; }
+.lizard-phone .bot-over-pick .branch-item-name { font-size: 15px; font-weight: 500; }
+
 /* The plans' gauge and its panel (limits.inc.js): gray, amber from 75 % and red from 90 %. */
 .lim-gauge { color: #c6cbd4; }
 .lim-gauge em { --arc: 75px; position: relative; display: grid; place-items: center; width: 27px; height: 27px; }

@@ -41,7 +41,7 @@
   const states = new Map(), idsOf = new Map();
   const readHere = new Map(); // id -> the result read here, which the host may not have heard yet
   function takeStates(chats, whole) {
-    if (whole) { states.clear(); idsOf.clear(); }
+    if (whole) { states.clear(); idsOf.clear(); globalThis.__botStates.live = true; }
     let changed = false;
     for (const [id, c] of Object.entries(chats || {})) {
       if (typeof c?.unread !== "boolean") continue; // an older host
@@ -62,7 +62,7 @@
       const known = [...ids].filter((i) => states.has(i));
       if (!known.length) return null;
       const any = (k) => known.some((i) => states.get(i)[k]);
-      return { running: any("running"), waiting: any("waiting"), unread: known.some((i) => unreadResults.has(i)) };
+      return { running: any("running"), waiting: any("waiting"), unread: known.some((i) => unreadResults.has(i)), failed: any("failed") };
     },
     read(sid) { for (const id of idsOf.get(sid) || []) resultStatus(id, false); },
     all: () => [...states].map(([id, c]) => ({ id, sessionId: c.sessionId, running: !!c.running, waiting: !!c.waiting, unread: unreadResults.has(id) })),
@@ -348,6 +348,14 @@
   globalThis.__botRenamed = (target) => {
     if (target?.sessionId && target.titleEdited && target.title) sendHost({ type: "chatRename", sessionId: target.sessionId, title: target.title });
   };
+  // Done, snoozed until a time, or neither (Web/pwa/inbox.inc.js): this app's list has it at once.
+  globalThis.__botMarkChat = (sessionId, mark, until) => {
+    const e = book.chats.get(sessionId);
+    if (!e) return;
+    const { done, snoozed, back, ...plain } = e;
+    book.chats.set(sessionId, { ...plain, ...(mark === "done" ? { done: Date.now() } : mark === "snoozed" ? { snoozed: until } : {}) });
+    sendHost({ type: "chatMark", sessionId, mark: mark || null, ...(mark === "snoozed" ? { until } : {}), at: Date.now() });
+  };
   globalThis.__botForget = (item) => {
     if (!item?.sessionId) return;
     globalThis.__botPages?.drop((page) => page.sessionId === item.sessionId);
@@ -379,12 +387,19 @@
       if (t && !(chatTimes.get(to) >= t)) { chatTimes.set(to, t); moved = true; }
     }
     for (const [key, m] of outbox) {
+      if (m.type === "chatMark") {
+        // The host's own word since (a prompt ends Done): a mark that is minutes old is not said again.
+        const e = book.chats.get(m.sessionId), has = e?.snoozed ? "snoozed" : e?.done ? "done" : null;
+        if (!e || has === m.mark || Date.now() - m.at > 120000) outbox.delete(key);
+        else if (!msg.delta) { try { hostPost?.(m); } catch (_) {} }
+        continue;
+      }
       const done = m.type === "chatRemove" ? book.removed.has(m.sessionId) : book.chats.get(m.sessionId)?.title === m.title;
       if (done) outbox.delete(key);
       else if (!msg.delta) { try { hostPost?.(m); } catch (_) {} }
     }
     if (moved) saveTimes();
-    if (!msg.delta) listed = true;
+    if (!msg.delta) listed = book.listed = true;
     applyBook();
   }
   // ---- the bots, the groups and the board (host/src/bots, docs/bots.md) -----------------------

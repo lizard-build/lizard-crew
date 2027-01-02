@@ -36,6 +36,8 @@ use tokio::sync::{mpsc, oneshot};
 #[path = "bots/hub.rs"]
 mod bots_hub;
 use bots_hub::{BotEv, Bots};
+#[path = "inbox.rs"]
+mod inbox;
 
 /// The protocol this host speaks; the app shows a banner below 47 (the Mac tools).
 pub const PROTOCOL: u64 = 100;
@@ -106,6 +108,8 @@ enum Ev {
     /// A newer version of an agent is in (agents.rs).
     AgentCame(String),
     Bots(BotEv),
+    /// A chat's conversation was read for the agent that takes over (inbox.rs).
+    Handed(Box<inbox::Handed>),
     Tick,
 }
 
@@ -235,7 +239,7 @@ const ALONE_MS: u64 = 2 * 60_000;
 /// How long a pause may take.
 const PAUSE_MS: u64 = 120_000;
 /// What an app sends only because its user did something (Client::sleeps).
-const USER_FRAMES: &[&str] = &["clientActive", "prompt", "interrupt", "restartSession", "chatWake", "bashExec", "permissionResult", "authLogin", "authCode", "acpKey", "rewind"];
+const USER_FRAMES: &[&str] = &["clientActive", "prompt", "chatMark", "interrupt", "restartSession", "chatWake", "bashExec", "permissionResult", "authLogin", "authCode", "acpKey", "rewind"];
 
 impl Session {
     fn new(id: &str, agent: &str, cwd: String, spec: Spec, session_id: Option<String>) -> Session {
@@ -376,6 +380,7 @@ struct Hub {
     told: HashMap<String, ChatState>,
     /// A ChatGPT chat may have changed since tell_states last looked.
     codex_moved: bool,
+    inbox: inbox::Inbox,
     next_ctrl: u64,
     auth: Option<Auth>,
     auth_buf: String,
@@ -568,6 +573,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         unread_since,
         told: HashMap::new(),
         codex_moved: false,
+        inbox: Default::default(),
         next_ctrl: 1,
         auth: None,
         auth_buf: String::new(),
@@ -806,6 +812,7 @@ impl Hub {
                     for (agent, said) in said { self.hear_limits(agent, said); }
                 }
                 Ev::Bots(ev) => self.bot_event(ev),
+                Ev::Handed(h) => self.handed(*h),
                 // The next new chat starts on it, and it may know new models. The others hold no
                 // spare and say their models when the menu opens.
                 Ev::AgentCame(agent) => if agent == "claude" {
@@ -857,6 +864,7 @@ impl Hub {
                 continue;
             }
             self.after_bots();
+            self.after_inbox();
             self.send_book();
             self.release();
             self.tell_states();
@@ -1032,6 +1040,8 @@ impl Hub {
         for (id, s) in &now {
             if self.told.get(id) != Some(s) {
                 changed.insert(id.clone(), self.state_json(id, s));
+                let was = self.told.get(id).cloned();
+                self.mark_news(was.as_ref(), s);
             }
         }
         // A chat closed in the middle of a turn runs nowhere.
@@ -1050,6 +1060,7 @@ impl Hub {
         }
         if !changed.is_empty() {
             self.send_all(json!({ "type": "chatStates", "chats": changed }));
+            self.send_book();
         }
     }
 
@@ -1067,7 +1078,7 @@ impl Hub {
         if if sleeps { USER_FRAMES.contains(&kind.as_str()) } else { !matches!(kind.as_str(), "cloudPing" | "cloudStats") } {
             self.last_activity = now_ms();
         }
-        if self.from_bots(&kind, &msg) {
+        if self.from_bots(&kind, &msg) || self.from_inbox(&kind, &id, &mut msg) {
             return;
         }
         if id.starts_with("bot-") {
@@ -1118,7 +1129,7 @@ impl Hub {
             // question card carries questionReplyId, and closes that card in every app. Without
             // it the card stayed open in the app that did not answer.
             if kind == "prompt" {
-                let mut echo = json!({ "type": "promptElsewhere", "id": msg.get("id"), "text": msg.get("text").cloned().unwrap_or(json!("")),
+                let mut echo = json!({ "type": "promptElsewhere", "id": msg.get("id"), "agent": "codex", "text": msg.get("text").cloned().unwrap_or(json!("")),
                     "images": msg.get("images").cloned().unwrap_or_else(|| json!([])) });
                 if let Some(q) = msg.get("questionReplyId").filter(|q| !q.is_null()) {
                     echo["questionReplyId"] = q.clone();
@@ -1212,7 +1223,7 @@ impl Hub {
                     });
                 }
                 self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": shared,
-                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatWake": true, "tidy": true,
+                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatMarks": true, "chatHandoff": true, "chatWake": true, "tidy": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
                 self.send_limits();
             }
@@ -2286,7 +2297,8 @@ impl Hub {
         // run on into the last one, without the words that asked it (Web/pwa/chat-sync.inc.js).
         // turnIndex: an edit, which cuts the chat back to that turn first.
         // promptId: the app that sent it may be back on a new connection already.
-        let echo = json!({ "type": "promptElsewhere", "id": id, "text": text, "promptId": msg.get("promptId").cloned().unwrap_or(Value::Null),
+        let agent = self.sessions.get(id).map(|s| s.agent.clone());
+        let echo = json!({ "type": "promptElsewhere", "id": id, "agent": agent, "text": text, "promptId": msg.get("promptId").cloned().unwrap_or(Value::Null),
             "images": msg.get("images").cloned().unwrap_or_else(|| json!([])),
             "turnIndex": msg.get("turnIndex").cloned().unwrap_or(Value::Null) });
         self.broadcast(echo, self.origin);
@@ -3173,6 +3185,7 @@ impl Hub {
         self.ticked_at = now;
         self.uploads.sweep();
         self.tick_bots();
+        self.tick_inbox();
         self.upkeep();
         self.end_incognito();
         if self.clients.values().any(|c| !c.hidden) && self.limits.due(now, self.last_activity) { self.look_at_limits(); }

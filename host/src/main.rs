@@ -21,6 +21,7 @@ mod commands;
 mod chat_book;
 mod daemon;
 mod git;
+mod handoff;
 mod incognito;
 mod jobs;
 mod limits;

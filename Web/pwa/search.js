@@ -77,6 +77,8 @@ true`;
     return bySession;
   }
   function chatsByTitle(q) {
+    const all = globalThis.__botChatTitles?.();
+    if (all) return all.filter((c) => c.title.toLowerCase().includes(q.toLowerCase())).map((c) => ({ ...c, where: "Chat" }));
     const out = [];
     for (const item of document.querySelectorAll(".chat-menu-item[data-chat-id]:not(.bot-inc)")) {
       const title = item.querySelector(".chat-menu-row-title")?.textContent || "";
@@ -102,7 +104,10 @@ true`;
       for (const [kind, type, path] of matches) {
         if (!path) continue;
         if (kind === "chat") {
-          const sid = path.split("/").pop().replace(/\.jsonl$/, "");
+          let sid = path.split("/").pop().replace(/\.jsonl$/, "");
+          // Words from before another agent took the chat over are in that chat (handoff.inc.js).
+          const moved = window.__botChatBook?.moved;
+          for (let i = 0; i < 20 && moved?.has(sid); i++) sid = moved.get(sid);
           const t = sessions.get(sid);
           const id = t?.id || "cloud-" + sid;
           // A bot's chats are found in Bots.
