@@ -390,10 +390,10 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     const ms = Date.now() - at;
     await clean();
     await waitFor(`${said}?.textContent === "So um deploy it slowly."`, 1000);
+    const r = await evaluate(`(() => { const b = ${said}.getBoundingClientRect(), c = document.querySelector(".composer-box").getBoundingClientRect(); return { in: b.top > 0 && b.bottom <= c.top && b.right <= innerWidth, early: ${messages}.querySelector(".said-foot").getAnimations()[0].currentTime < 1400 && getComputedStyle(${messages}.querySelector(".said-foot")).visibility !== "hidden" }; })()`);
+    if (!r.in || r.early) throw new Error(JSON.stringify(r));
     await sleep(700);
     await screenshot("dictation-sent");
-    const r = await evaluate(`(() => { const b = ${said}.getBoundingClientRect(), c = document.querySelector(".composer-box").getBoundingClientRect(); return { in: b.top > 0 && b.bottom <= c.top && b.right <= innerWidth, now: getComputedStyle(${messages}.querySelector(".said-foot")).visibility }; })()`);
-    if (!r.in || r.now !== "hidden") throw new Error(JSON.stringify(r));
     if (prompts().length !== before) throw new Error("the agent has it before its words are in order");
     await waitFor(`getComputedStyle(${messages}.querySelector(".said-foot")).visibility === "visible"`, 2000);
     await sleep(400);
