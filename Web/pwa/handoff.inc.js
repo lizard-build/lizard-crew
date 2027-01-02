@@ -108,8 +108,11 @@
     chat.botFrom = null;
   }
 
-  // deliverPrompt's first line: the message goes out, so the old agent lets go of the chat.
+  // deliverPrompt's first line: the message goes out, so the old agent lets go of the chat. A
+  // conversation of another ChatGPT account is left the same way (accounts.inc.js).
   function botLeaveAgent(chat) {
+    const to = botOtherAccount(chat);
+    if (to) chat.botFrom = { agent: chat.harness, sessionId: chat.sessionId, cwd: chat.cwd, name: botNameOf(chat), face: botFace(chat), model: chat.model, effort: chat.effort, mode: chat.mode, close: chat.harness, to };
     const from = chat.botFrom;
     if (!from || from.gone || !post({ type: "close", id: chat.id, agent: from.close })) return;
     from.gone = true;
@@ -135,7 +138,7 @@
   // What the message carries for the host.
   function botOverOut(chat) {
     const from = chat.botFrom;
-    return from ? { agent: from.agent, sessionId: from.sessionId, cwd: from.cwd, name: from.name, to: botNameOf(chat) } : undefined;
+    return from ? { agent: from.agent, sessionId: from.sessionId, cwd: from.cwd, name: from.name, to: from.to || botNameOf(chat) } : undefined;
   }
   function botOverSent(chat) {
     const from = chat.botFrom;
@@ -172,9 +175,11 @@
   }
 
   // ---- the line between two agents ------------------------------------------------------------
-  function botOverInfo(content) {
+  const botOverInfo = (content) => botHidden(content, "handoff");
+  // The first line of a hidden block in a prompt.
+  function botHidden(content, name) {
     const text = typeof content === "string" ? content : Array.isArray(content) ? content.filter((b) => b?.type === "text").map((b) => b.text).join("\n") : "";
-    const m = /\u200b\u200b\u200b<handoff>(\{[^\n]*\})\n/.exec(text);
+    const m = new RegExp("\u200b\u200b\u200b<" + name + ">(\\{[^\\n]*\\})\\n").exec(text);
     if (!m) return null;
     try { return JSON.parse(m[1]); } catch { return null; }
   }
@@ -197,12 +202,13 @@
     const old = botOverLines.get(from), next = botRowBy(old, "nextElementSibling");
     if (old?.isConnected && next?.classList.contains("msg-user")) return;
     old?.remove();
-    botOverLines.set(from, botOverLine(chat, botNameOf(chat)));
+    botOverLines.set(from, botOverLine(chat, from.to || botNameOf(chat)));
   }
   // From a prompt as the host has it (history, a replay): the line comes above its bubble.
   function botOverSeen(chat, content) {
     const info = botOverInfo(content);
     if (info) botOverLine(chat, info.to);
+    else botAccountSeen(chat, content);
   }
   // Which agent wrote a page that comes in (receiveHistoryPage), and whether its turns are this
   // conversation's to edit.
@@ -212,7 +218,7 @@
   }
   // The first message after that line: an edit of it starts the conversation anew, and the new one
   // needs the block again.
-  const botOverFirst = (row) => !!botRowBy(row, "previousElementSibling")?.classList.contains("bot-over") || undefined;
+  const botOverFirst = (row) => !!botRowBy(row, "previousElementSibling")?.matches(".bot-over:not([data-account])") || undefined;
   const botOverFirstAt = (chat, turnIndex) => botOverFirst([...chat.messagesEl.children].find((r) => r.dataset?.turnIndex === String(turnIndex)));
 
   // ---- the same chat on another device ----------------------------------------------------------
@@ -224,7 +230,8 @@
     // The list was first (botOverListed): the chat is the new conversation's already. ChatGPT opens
     // its conversation before the message goes out, so its id can be here first: without its agent.
     const heard = chat.sessionId !== info.sessionId ? chat.sessionId : null;
-    if (msg.turnIndex || heard && (!msg.agent || msg.agent === chat.harness)) return;
+    // From ChatGPT to ChatGPT (another account) the agent says nothing: botTurned does.
+    if (msg.turnIndex || heard && (info.agent === msg.agent ? chat.botTurned === heard : !msg.agent || msg.agent === chat.harness)) return;
     chat.botFrom = { agent: info.agent, sessionId: info.sessionId, cwd: info.cwd, name: info.name, gone: true, sent: true };
     botTakeAgent(chat, msg.agent);
     botTurnOver(chat);
@@ -249,6 +256,7 @@
     if (!e?.from) return false;
     botTakeAgent(chat, e.agent, e.spec);
     botTurnOver(chat);
+    chat.botTurned = chat.sessionId;
     return true;
   }
   // The host's snapshot after a reconnect made the chat anew (`old`: as it was here).

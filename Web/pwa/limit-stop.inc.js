@@ -2,7 +2,8 @@
   // build.sh puts this into Studio's chat.js, inside its scope. The host marks such a chat (`limit`
   // in its line of the list: { agent, window, until, at }, host/src/limit_stop.rs), so every app
   // shows the same card at the end of it, also after a reload: the chat goes on by itself once the
-  // limit is over (`at`), or now with another agent that has something left of its plan.
+  // limit is over (`at`), or now with another account (`next`, docs/accounts.md) or another agent that
+  // has something left of its plan.
   function botStopOf(chat) {
     const limit = chat?.sessionId && !chat.incognito && inboxLine(chat)?.limit;
     return limit && globalThis.__botSupports?.("later") && limit.agent === chat.harness && !chat.turnRunning && !chat.sessionObserver ? limit : null;
@@ -24,11 +25,15 @@
 
   function botStopPaint(chat) {
     if (!chat?.messagesEl) return;
-    const limit = botStopOf(chat), other = limit && botStopOther(chat), over = limit?.until <= Date.now();
+    let limit = botStopOf(chat);
+    // The host goes on with the next account (`with`): most often before anyone could read it here.
+    const soon = limit?.with ? limit.at + 2000 - Date.now() : 0;
+    if (soon > 0) limit = null;
+    const other = limit && botStopOther(chat), over = !limit?.with && limit?.until <= Date.now();
     const stamp = limit ? JSON.stringify([limit, botStopName(limit), other?.id, over]) : "", old = chat.botStopCard;
     clearTimeout(chat.botStopTimer);
     if (limit?.until && !over) chat.botStopTimer = setTimeout(() => botStopPaint(chat), Math.min(limit.until - Date.now() + 500, 864e5));
-    if (!limit) { botStopGone(chat); return; }
+    if (!limit) { botStopGone(chat); if (soon > 0) chat.botStopTimer = setTimeout(() => botStopPaint(chat), soon + 50); return; }
     // The page of the chat may have come in since: under the card, and with the agent's own words.
     if (old?.isConnected && botRowBy(old, "nextElementSibling")) old.remove();
     botStopSaid(chat, true);
@@ -39,13 +44,16 @@
     else if (over) acts.push(["Continue", () => botStopSay(chat)]);
     else {
       if (model) acts.push(["Switch model", () => { if (chat.id === activeId && !menuIsOpen(els.modelMenu)) toggleModelMenu(); }]);
+      if (limit.next) acts.push(["Continue with " + limit.next.name, () => botStopAccount(chat, limit.next)]);
       if (limit.until) acts.push(["Continue " + botStopWhen(limit.until), () => botStopLater(chat, true)]);
     }
     if (other && !over) acts.push(["Continue with " + other.label, () => botStopSwitch(chat, other.id)]);
-    const card = botTrouble(limit.at ? { icon: "history", title: "Continues " + botStopWhen(limit.at), text: `${who} can work again then. You can close the app.` }
+    const card = botTrouble(limit.with ? { icon: "history", title: `Continues with ${limit.next?.name || "the next account"}`, text: `The plan of the last account has nothing left.` }
+      : limit.at ? { icon: "history", title: "Continues " + botStopWhen(limit.at), text: `${who} can work again then. You can close the app.` }
       : over ? { icon: "history", title: `The ${name} is over`, text: "" }
       : { icon: "history", title: `You reached the ${name}`, text: limit.until ? `It resets ${botStopWhen(limit.until)}.` : "" });
     card.classList.add("bot-stop");
+    card.classList.toggle("bot-many", acts.length > 2);
     card.dataset.stamp = stamp;
     if (acts.length) {
       const row = el("div", "bot-stop-acts");
@@ -81,6 +89,11 @@
 
   function botStopLater(chat, on) {
     globalThis.__botLater?.(chat.sessionId, on);
+    botStopPaint(chat);
+    botRegroup();
+  }
+  function botStopAccount(chat, next) {
+    globalThis.__botGoOnWith?.(chat.sessionId, next);
     botStopPaint(chat);
     botRegroup();
   }

@@ -130,7 +130,17 @@
         const tab = (Object.values(d || {})[0]?.tabs || []).find((t) => t.id === id);
         r(tab?.harness || "claude");
       }));
+    // One more account (Web/pwa/accounts.inc.js), or Claude's own one of several again: this
+    // computer keeps those, not the project.
+    async function oneMore(msg) {
+      const more = globalThis.__botNewAccount, asked = more && Date.now() - more.at < 5000 && more.agent;
+      globalThis.__botNewAccount = null;
+      if (asked) return asked;
+      return globalThis.__botClaudeOwn && Date.now() - (globalThis.__botForSandboxes || 0) >= 5000 && (msg.agent || await agentOf(msg.id)) === "claude" ? "claude" : "";
+    }
     async function agentsLogin(msg) {
+      const more = await oneMore(msg);
+      if (more) return post({ ...msg, agent: more, account: "new" });
       const cloud = globalThis.StudioCloud?._test;
       const st = cloud?.state || {};
       // Settings → Claude → Other sandboxes: this computer keeps the login it has.
@@ -161,6 +171,8 @@
       try {
         if (!cloud.state?.sandboxId) throw new Error("no sandbox");
         await shareLogins();
+        // Claude works with what was just signed in to, whichever account it had.
+        if (!login.forSandboxes && globalThis.__botSupports?.("accounts")) post({ type: "accountUse", agent: "claude", account: "project" });
         emit({ type: "authDone", id: msg.id, ok: true });
       } catch (e) {
         emit({ type: "authDone", id: msg.id, ok: false,
@@ -363,6 +375,13 @@
     if (!e?.limit) return;
     book.chats.set(sessionId, { ...e, limit: { ...e.limit, at: on ? Math.max(e.limit.until, Date.now()) : null } });
     sendHost({ type: "chatLater", sessionId, on, at: Date.now() });
+  };
+  // A chat that stopped at its plan's limit goes on with another account now (docs/accounts.md).
+  globalThis.__botGoOnWith = (sessionId, next) => {
+    const e = book.chats.get(sessionId);
+    if (!e?.limit) return;
+    book.chats.set(sessionId, { ...e, limit: { ...e.limit, next, with: true, at: Date.now() } });
+    sendHost({ type: "chatAccount", sessionId, account: next.id, at: Date.now() });
   };
   // A chat looks after its pull request ({ repo, number }), or (null) no longer (Web/pwa/pull-watch.inc.js).
   globalThis.__botWatch = (sessionId, pull) => {

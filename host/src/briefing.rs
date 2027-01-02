@@ -6,6 +6,7 @@
 use crate::util::{home, read_json};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::process::Command;
 
 /// Gives a `claude` command the host's environment plus what Claude Code expects, and the
@@ -63,7 +64,22 @@ pub fn mark_tools(state: &Path) {
 /// app calls on every connect): the logins connected on the project's Agents page, e.g.
 /// CLAUDE_CODE_OAUTH_TOKEN. Read at each start, so a login connected later counts from the
 /// next chat without a host restart.
+///
+/// Claude may work with an account of this computer instead (logins.rs): then none of those that
+/// would sign it in are here.
 pub fn agent_env(home: &Path) -> Vec<(String, String)> {
+    let mut env = project_env(home);
+    if OWN_CLAUDE.load(Ordering::Relaxed) { env.retain(|(k, _)| k != "CLAUDE_CODE_OAUTH_TOKEN" && !k.starts_with("ANTHROPIC_")); }
+    env
+}
+
+static OWN_CLAUDE: AtomicBool = AtomicBool::new(false);
+pub fn use_own_claude(on: bool) {
+    OWN_CLAUDE.store(on, Ordering::Relaxed);
+}
+
+/// What the project gives, all of it.
+pub fn project_env(home: &Path) -> Vec<(String, String)> {
     let Ok(text) = std::fs::read_to_string(home.join(".lizard-studio").join("agent-env.json")) else { return Vec::new() };
     let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
     map.into_iter()

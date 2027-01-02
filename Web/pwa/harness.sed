@@ -92,8 +92,9 @@ s/^    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady) 
     if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady) {/
 /^  function post(obj) {$/,/^  }$/s/^    if (port) {$/    if (botAcp(obj?.agent) \&\& !harnessReady[obj.agent] \&\& ["start", "restartSession", "prompt", "backgroundQueue", "acpKey", "authLogin", "prewarm"].includes(obj.type)) return false;\
     if (port) {/
-# Grok's sign-in is a device code, as ChatGPT's: show the code and a way to cancel.
+# Grok's sign-in is a device code, as ChatGPT's may be: show the code and a way to cancel. Without a
+# code ChatGPT's ends on an address to paste (__botPasteLogin): it needs the field below.
 /^  function loginShowUrl(chat, url, code) {$/,/^  }$/{
-  s/if (chat.harness === "codex") {/if (chat.harness !== "claude") {/
+  s/if (chat.harness === "codex") {/if (chat.harness === "codex" ? code : chat.harness !== "claude") {/
   s/card._status.textContent = code ? "Open the sign-in page and enter this code:"/card._status.textContent = chat.harness === "grok" ? "Open the sign-in page and check that it shows this code:" : code ? "Open the sign-in page and enter this code:"/
 }

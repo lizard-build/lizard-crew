@@ -4,6 +4,9 @@ The model menu ends with "Continue with" and the other agents that are signed in
 who gets the next message: until that goes out, the old agent's conversation is untouched and the user
 can go back to it.
 
+A ChatGPT chat whose account is no longer in use goes on the same way, from ChatGPT to ChatGPT, when its next
+message goes out (docs/accounts.md). `to` is then the account's name.
+
 Each agent keeps its conversations in files of its own, so the chat goes on in a new conversation. The
 user sees one chat: the older conversation stays above, with the line "Continued with …" between them.
 
@@ -35,7 +38,7 @@ An edit of the first message after a change of agent starts that conversation ag
 (`transcript::join`): the cursor becomes `{ kind: "earlier", agent, sessionId, cwd, cursor }`. Turns of an
 older part carry no index, so the panel gives them no Edit: nothing can cut that conversation now.
 
-Not in an incognito chat, a bot's chat or a cloud session that is only watched. A page finds out from
+Not in an incognito chat, a bot's chat (but see `docs/accounts.md`) or a cloud session that is only watched. A page finds out from
 `cloudHello` (`chatHandoff: true`) whether the host can do it; with an older host, another agent opens a
 new chat as before.
 

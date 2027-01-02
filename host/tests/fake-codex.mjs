@@ -21,26 +21,35 @@
 // loaded and subscribed ignores the new config. Resuming "slow..." takes 300 ms. The log gets
 // { loaded: { threadId, session } } with the browser session a thread's tools really carry.
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { codexLogin, spent as spentUntil, who } from "../../Web/test/fake-accounts.mjs";
 
+if (process.argv[2] === "login") { await codexLogin(); await new Promise(() => {}); }
 if (process.argv[2] !== "app-server") {
   console.error("usage: fake-codex app-server");
   process.exit(2);
 }
 
 const LOG = process.env.FAKE_CODEX_LOG || "";
-const HOME = process.env.FAKE_CODEX_HOME || "/tmp";
+const HOME = process.env.FAKE_CODEX_HOME || (process.env.FAKE_ACCOUNTS ? process.env.CODEX_HOME || process.env.HOME + "/.codex" : "/tmp");
+const me = who("codex"); // with several accounts (Web/test/accounts.mjs)
 const SEED = Number(process.env.FAKE_CODEX_SEED || 7);
 
 // Which provider keys this process started with, so a test can see a restart picked one up.
 if (LOG) {
   const keys = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("LZS_KEY_")));
-  appendFileSync(LOG, JSON.stringify({ started: { keys } }) + "\n");
+  appendFileSync(LOG, JSON.stringify({ started: { keys, account: me } }) + "\n");
 }
 
 const threads = new Map(); // id -> { id, turns: [] }
-let nextThread = 1, nextTurn = 1, nextReq = 1;
+// With several accounts the threads are on disk, as Codex's are, and each is its account's: what the
+// model thought in it is sealed for that one.
+const DISK = process.env.FAKE_ACCOUNTS ? HOME + "/threads.json" : "";
+const onDisk = () => { try { return JSON.parse(readFileSync(DISK, "utf8")); } catch { return {}; } };
+const keep = (t) => { if (DISK) writeFileSync(DISK, JSON.stringify({ ...onDisk(), [t.id]: { id: t.id, owner: t.owner, turns: t.turns } })); };
+// A turn's id is its own in every conversation, also after a restart.
+let nextThread = Object.keys(onDisk()).length + 1, nextTurn = Object.values(onDisk()).reduce((n, t) => n + t.turns.length, 1), nextReq = 1;
 const active = new Map(); // threadId -> { turn, onInterrupt }
 const waiting = new Map(); // our request id -> resolve
 
@@ -58,6 +67,7 @@ const ask = (method, params) => new Promise((resolve) => {
 });
 
 function thread(id) {
+  if (!threads.has(id) && onDisk()[id]) threads.set(id, onDisk()[id]);
   if (!threads.has(id)) {
     const turns = [];
     for (let i = 1; i <= SEED; i++) {
@@ -79,7 +89,7 @@ function load(t, config) {
   t.subscribed = true;
 }
 
-const known = (id) => (String(id).endsWith("-old") ? thread(id) : threads.get(id));
+const known = (id) => (String(id).endsWith("-old") || onDisk()[id] ? thread(id) : threads.get(id));
 
 const MODELS = [
   { id: "gpt-a", model: "gpt-a", displayName: "GPT A", description: "Fast", isDefault: true, defaultReasoningEffort: "low",
@@ -97,6 +107,7 @@ async function playTurn(t, turn, text) {
   note("item/started", { threadId, turnId, item: turn.items[0] });
   const done = (status, error) => {
     turn.status = status;
+    keep(t);
     active.delete(threadId);
     note("turn/completed", { threadId, turn: { id: turnId, status, items: [], ...(error ? { error } : {}) } });
   };
@@ -110,7 +121,7 @@ async function playTurn(t, turn, text) {
     return;
   }
   // "plan out 90": the plan is used up, for so many seconds.
-  const spent = /\bplan out (\d+)\b/.exec(text.split("\u200c").at(-1));
+  const spent = spentUntil(me) ? [0, Math.ceil(spentUntil(me) - Date.now() / 1000)] : /\bplan out (\d+)\b/.exec(text.split("\u200c").at(-1));
   if (spent) {
     Object.assign(LIMITS.primary, { usedPercent: 100, resetsAt: Math.floor(Date.now() / 1000) + Number(spent[1]) });
     note("account/rateLimits/updated", { rateLimits: LIMITS });
@@ -202,7 +213,7 @@ function handle(msg) {
       return params.cursor === "p2"
         ? reply(id, { data: MODELS.slice(1), nextCursor: null })
         : reply(id, { data: MODELS.slice(0, 1), nextCursor: "p2" });
-    case "account/read": return reply(id, { account: { type: "chatgpt", email: "a@b.c" }, requiresOpenaiAuth: true });
+    case "account/read": return reply(id, { account: { type: "chatgpt", email: me || "a@b.c" }, requiresOpenaiAuth: true });
     case "account/rateLimits/read": return reply(id, { rateLimits: LIMITS, rateLimitsByLimitId: { codex: LIMITS } });
     case "account/login/start": return reply(id, { type: "chatgpt", loginId: "login-1", authUrl: "https://auth.example/login" });
     case "account/login/cancel": return reply(id, {});
@@ -210,7 +221,8 @@ function handle(msg) {
       return reply(id, { data: [{ cwd: params.cwds?.[0], skills: [{ name: "lizard", enabled: true }, { name: "off", enabled: false }], errors: [] }] });
     case "thread/start": {
       const tid = `thr-${nextThread++}`;
-      threads.set(tid, { id: tid, turns: [] });
+      threads.set(tid, { id: tid, owner: me, turns: [] });
+      keep(threads.get(tid));
       load(threads.get(tid), params.config);
       return reply(id, { thread: { id: tid } });
     }
@@ -243,6 +255,7 @@ function handle(msg) {
     case "turn/start": {
       const t = threads.get(params.threadId);
       if (!t) return fail(id, "thread not found: " + params.threadId);
+      if (DISK && t.owner !== me) return fail(id, "invalid_encrypted_content: the conversation is another account's");
       const turn = { id: `turn-${nextTurn++}`, startedAt: 1700001000 + nextTurn, status: "inProgress",
         items: [{ type: "userMessage", id: `u-${nextTurn}`, content: params.input }] };
       t.turns.push(turn);
