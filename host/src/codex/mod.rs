@@ -45,6 +45,7 @@ mod translate;
 mod turns;
 
 #[allow(unused_imports)] // the daemon's, once wired
+pub use flows::{login_callback, open_local, PASTE_IT};
 pub use router::Router;
 use translate::AskKind;
 
@@ -299,6 +300,11 @@ pub struct Codex {
     inner: Arc<Inner>,
 }
 
+/// Codex as a chat would start it.
+pub fn binary() -> Option<PathBuf> {
+    app::resolve_codex(None)
+}
+
 impl Codex {
     /// Announces itself (`agentReady`) and starts its housekeeping; the app-server starts on
     /// first use. Must be called inside the tokio runtime.
@@ -337,6 +343,30 @@ impl Codex {
     /// A client message the router gave Codex.
     pub fn handle(&mut self, msg: &Value) {
         self.inner.handle(msg);
+    }
+
+    /// Whether the server works with the sign-in that is on disk now. One that does not is replaced
+    /// as soon as it has nothing to do (ask again).
+    pub fn on_new_login(&self) -> bool {
+        let inner = &self.inner;
+        {
+            let mut g = inner.lock();
+            let st = &mut *g;
+            if st.replacing { return false; }
+            if !st.app.alive { return true; }
+            let now = app::disk_stamp(st).1;
+            match st.app.stamp.as_ref().filter(|_| st.app.ready) {
+                Some(stamp) if stamp.1 == now => return true,
+                Some(_) if !st.any_running() && st.login_id.is_none() && !st.sessions.values().any(|s| s.rewinding) => st.replacing = true,
+                _ => return false,
+            }
+        }
+        let inner = inner.clone();
+        tokio::spawn(async move {
+            if let Err(e) = inner.restart_app_server("another account").await { log!("codex: app-server restart failed: {e}"); }
+            inner.lock().replacing = false;
+        });
+        false
     }
 
     /// A whole conversation's events, for the agent that takes the chat over (handoff.rs).

@@ -170,6 +170,7 @@ impl Hub {
         let new = |flag: fn(&ChatState) -> bool| flag(now) && !was.is_some_and(flag);
         if now.running != was.is_some_and(|s| s.running) { self.watch_turn(id, sid, !now.running); }
         if new(|s| s.running) {
+            if now.codex { self.owns(sid); }
             self.book.works(sid);
             self.book.set_stop(sid, None);
         }

@@ -25,6 +25,7 @@ mod handoff;
 mod incognito;
 mod jobs;
 mod limits;
+mod logins;
 mod bash;
 mod shells;
 mod tidy;

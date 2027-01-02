@@ -196,7 +196,7 @@ impl Inner {
                         });
                     }
                     None => self.lock().out.send(json!({ "type": "authDone", "id": id, "ok": false,
-                        "message": "Paste the whole address of the page the sign-in ended on (it starts with http://localhost:1455/auth/callback)." })),
+                        "message": PASTE_IT })),
                 }
             }
             "authLogin" => {
@@ -721,7 +721,7 @@ impl Inner {
 
 /// The address ChatGPT's sign-in ended on, when it is Codex's callback in this sandbox: its port
 /// and path. Only the loopback host and the callback path: nothing else is fetched.
-pub(super) fn login_callback(text: &str) -> Option<(u16, String)> {
+pub fn login_callback(text: &str) -> Option<(u16, String)> {
     let t = text.trim();
     let rest = t.strip_prefix("http://")?;
     let (host, path) = rest.split_once('/')?;
@@ -733,8 +733,10 @@ pub(super) fn login_callback(text: &str) -> Option<(u16, String)> {
     Some((port, path))
 }
 
+pub const PASTE_IT: &str = "Paste the whole address of the page the sign-in ended on (it starts with http://localhost:1455/auth/callback).";
+
 /// GET on 127.0.0.1:port: Codex's login server takes the code from it.
-async fn open_local(port: u16, path: &str) -> Result<(), String> {
+pub async fn open_local(port: u16, path: &str) -> Result<(), String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let go = async {
         let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.map_err(|e| format!("no sign-in waits there: {e}"))?;
