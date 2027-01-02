@@ -2424,6 +2424,63 @@ const scenarios = {
       await waitFor(`[...document.querySelectorAll(".chat-menu-row-title")].some((t) => t.textContent === "Renamed on the computer")`, 3000);
       return JSON.stringify(m);
     });
+    await step("a press on the chat's name renames it, and nothing else opens", async () => {
+      const name = `document.querySelector(".chat-tab.active .tab-label")?.textContent`, field = `document.querySelector(".bot-naming input")`;
+      const listed = (title) => `[...document.querySelectorAll(".chat-menu-row-title")].some((t) => t.textContent === ${JSON.stringify(title)})`;
+      const kept = () => evaluate(`new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => { const t = d.rkChatV2.tabs.find((t) => t.id === document.querySelector(".chat-tab.active").dataset.tabId); r([t.title, !!t.titleEdited]); }))`);
+      const press = async (sel) => {
+        const at = await evaluate(`(() => { const r = ${sel}.getBoundingClientRect(); return { x: Math.round(r.left + Math.min(60, r.width / 2)), y: Math.round(r.top + r.height / 2) }; })()`);
+        await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+        // Studio's card came after 350 ms under the pointer.
+        await sleep(500);
+        if (await evaluate(`!!document.querySelector(".chat-tab-tip")`)) throw new Error("a card opened under the pointer");
+        for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+      };
+      const tab = `document.querySelector(".chat-tab.active")`, place = (sel) => evaluate(`(() => { const r = ${sel}.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })()`);
+      const row = (title) => `[...document.querySelectorAll(".chat-menu-item")].find((r) => r.textContent.includes(${JSON.stringify(title)}))`;
+      // A chat with a name of its own, which the user has not given.
+      const first = "Old chat from the Mac";
+      await evaluate(row(first) + ".click()");
+      await waitFor(`${name} === ${JSON.stringify(first)}`, 5000);
+      await sleep(1500); // saved
+      const before = await kept(), shut = await place(tab);
+      if (before[0] !== first || before[1]) throw new Error("the chat to rename is " + before);
+      await press(tab);
+      await waitFor(`document.activeElement === ${field}`, 3000);
+      const open = await evaluate(`(() => { const i = ${field}; return { value: i.value, all: i.selectionStart === 0 && i.selectionEnd === i.value.length, tip: !!document.querySelector(".chat-tab-tip, .tab-bookmark-picker") }; })()`), at = await place(`document.querySelector(".bot-naming label")`);
+      await screenshot("desk-name");
+      if (open.value !== first || !open.all || open.tip || at.some((n, i) => Math.abs(n - shut[i]) > 3)) throw new Error(JSON.stringify({ first, open, shut, at }));
+      // Away without a change: the chat's own name stays its own, not one the user gave.
+      await press(`document.querySelector(".chat-messages:not(.hidden)")`);
+      await waitFor(`!${field}`, 3000);
+      await sleep(1500);
+      const same = await kept();
+      if (same.join() !== before.join()) throw new Error(`a press alone made ${before} into ${same}`);
+      // Escape leaves the name; Enter gives it, here and in the list, and the cursor goes to the composer.
+      await press(tab);
+      await waitFor(`document.activeElement === ${field}`, 3000);
+      // A long name ends before the button on the right, and the line keeps its height.
+      await type("a name that is far too long for the line ".repeat(8).slice(0, 199));
+      const long = await place(`document.querySelector(".bot-naming label")`), hat = await place(`document.querySelector(".chat-subbar .desk-hat")`);
+      await screenshot("desk-name-long");
+      if (long[3] !== at[3] || long[0] + long[2] > W || hat[2] && long[0] + long[2] > hat[0]) throw new Error(JSON.stringify({ long, hat }));
+      await key("Escape");
+      await waitFor(`!${field}`, 3000);
+      if (await evaluate(name) !== first) throw new Error("Escape renamed the chat");
+      await press(tab);
+      await waitFor(`document.activeElement === ${field}`, 3000);
+      await type("Named from the top");
+      await key("Enter");
+      await waitFor(`${name} === "Named from the top" && ${listed("Named from the top")}`, 3000);
+      if (await evaluate(`document.activeElement?.id`) !== "composer-input") throw new Error("the cursor is not in the composer");
+      // A press on another chat keeps the new name and opens that chat.
+      await press(tab);
+      await waitFor(`document.activeElement === ${field}`, 3000);
+      await type(first);
+      await press(row("Renamed on the computer"));
+      await waitFor(`${name} === "Renamed on the computer" && ${listed(first)} && !${field}`, 5000);
+      return JSON.stringify({ first, at });
+    });
     await step("a video fits the viewer whole, in its middle; the loading ring sits in the middle", async () => {
       await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)");
         const row = document.createElement("div"); row.className = "msg msg-assistant test-path";

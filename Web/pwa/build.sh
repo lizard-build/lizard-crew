@@ -189,6 +189,26 @@ grep -qF 'fromId !== id && saveViewTimer' "$PANEL_JS"
 # Both layouts show one heading. The sidebar still renders all chat entries.
 sedi '/^  function renderTabs() {$/,/^  }$/s/^    for (const id of order) {$/    for (const id of order) { if (id !== activeId) continue;/' "$PANEL_JS"
 grep -qF 'for (const id of order) { if (id !== activeId) continue;' "$PANEL_JS"
+# The heading is the chat's name, and a press on it renames the chat (botNamePress in
+# Web/pwa/chat-sync.inc.js). Studio's tab also opened a card (bookmarks, the name again, the folder),
+# wore the bookmark and could be dragged among the other tabs.
+for line in '      tab.setAttribute("aria-haspopup", "dialog");' '      if (chat.where === "cloud") {' '      updateTabBookmark(tab, chat);' '      // Custom pointer drag instead of native HTML5 DnD' '      els.tabs.appendChild(tab);'; do
+  [ "$(sed -n '/^  function renderTabs() {$/,/^  }$/p' "$PANEL_JS" | grep -acF -- "$line")" = 1 ] || { echo "build.sh: '$line' is not in renderTabs() exactly once" >&2; exit 1; }
+done
+sedi '/^  function renderTabs() {$/,/^  }$/{
+  s/^    hideTabTip();$/    if (botNaming \&\& botNaming.chat.id !== activeId) return botNameDone(true);/
+  /^      tab.setAttribute("aria-haspopup", "dialog");$/,/^      if (chat.where === "cloud") {$/{
+    /^      if (chat.where === "cloud") {$/!d
+  }
+  s/^      updateTabBookmark(tab, chat);$/      tab.disabled = !!chat.incognito;\
+      tab.setAttribute("aria-label", (tab.disabled ? "" : "Rename ") + chat.title);/
+  /^      \/\/ Custom pointer drag instead of native HTML5 DnD/,/^      els.tabs.appendChild(tab);$/c\
+      tab.addEventListener("click", () => botNamePress(id));\
+      els.tabs.appendChild(tab);
+}' "$PANEL_JS"
+for hook in '    if (botNaming && botNaming.chat.id !== activeId) return botNameDone(true);' '      tab.disabled = !!chat.incognito;' '      tab.addEventListener("click", () => botNamePress(id));'; do
+  [ "$(grep -acF -- "$hook" "$PANEL_JS")" = 1 ] || { echo "build.sh: the chat name patch '$hook' did not apply" >&2; exit 1; }
+done
 sedi '/^  function renderChatMenuList() {$/,/^  }$/ {
   /^    list.innerHTML = "";$/d
   s/^    if (!rows.length) {$/    if (!rows.length) { list.replaceChildren();/
