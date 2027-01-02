@@ -1380,6 +1380,10 @@ impl Hub {
                     }
                 });
             }
+            "pull" => {
+                let (tx, to, id, msg) = (self.tx.clone(), self.origin, id.clone(), msg.clone());
+                tokio::spawn(async move { let _ = tx.send(Ev::Send(to, crate::pulls::reply(&id, &msg).await)); });
+            }
             "configRead" => self.config_file(&id, &msg, false),
             "configWrite" => self.config_file(&id, &msg, true),
             "permissionResult" => self.permission_result(&id, &msg),
@@ -1481,7 +1485,7 @@ impl Hub {
         let mut frames: Vec<Frame> = [Some(json!({ "type": "daemonSnapshot", "sessions": sessions })),
             Some(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
                 "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "acpControls": acp::CONTROLS,
-                "acpModes": acp::CONTROLS.iter().map(|a| ((*a).to_owned(), json!(acp::MODES))).collect::<serde_json::Map<_, _>>(), "acpUsage": true, "incognito": true, "tasks": true, "taskNews": true, "accounts": true })),
+                "acpModes": acp::CONTROLS.iter().map(|a| ((*a).to_owned(), json!(acp::MODES))).collect::<serde_json::Map<_, _>>(), "acpUsage": true, "incognito": true, "tasks": true, "taskNews": true, "pulls": true, "accounts": true })),
             self.models.clone(), Some(self.own_models.frame())].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
         frames.extend(self.codex_router.ready().into_iter().map(Frame::text));
         frames.extend([self.bots_frame(), self.bots.book.board()].map(|m| Frame::text(m.to_string())));

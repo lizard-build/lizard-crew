@@ -1,5 +1,6 @@
-  // ---- Lizard Crew: the line over the composer (Web/pwa/tasks.inc.js) --------------------------
-  // build.sh puts this into Studio's chat.js, inside its scope. Two things live on that line.
+  // ---- Lizard Crew: what the line over the composer knows (Web/pwa/tasks.inc.js) ---------------
+  // build.sh puts this into Studio's chat.js, inside its scope. bar.inc.js draws the line and asks
+  // GitHub; here is what it has from the computer.
   //
   // Background work: agents, and commands that go on after the reply. claude says what starts,
   // moves and ends only in `system` events (botTaskEvent); Studio waited for words about it in
@@ -100,6 +101,7 @@
   }
   // Before Studio's noteToolResult; true when nothing is left for it.
   function botTaskResult(chat, id, name, text, isError, shellId) {
+    botPullHeard(chat, id, name, text, isError);
     let item = chat.agents.get(id) || chat.bgTasks.get(id);
     if (!item) {
       // Events told of these while they ran; a saved chat has only the words.
@@ -135,6 +137,7 @@
     const places = new Map([...(page.botPlaces || []), ...(chat.botPlaces || [])].map((p) => [[p.turn, p.rank, p.dir].join(), p]));
     chat.botPlaces = [...places.values()].slice(-80);
     page.botPlaces = [];
+    botPullKeep(chat, page.botPullKnown);
     if (botTasksHost !== false && botTaskMine(chat)) for (const map of ["agents", "bgTasks"]) for (const [id, item] of page[map]) {
       const known = chat[map].get(id);
       if (known) { known.taskId ||= item.taskId; known.partial = true; continue; }
@@ -204,9 +207,11 @@
   // Another chat on screen: what it knows may be from before this connection.
   function botTasksSeen(chat) {
     if (!(chat.botTasksSeen > botTasksSince)) botTasksAskSoon(chat);
+    botPullSeen(chat);
   }
   function botTasksReset(chat) {
     Object.assign(chat, { botPlaces: [], botRepo: null, botWaits: null, botTasksGone: null, botTasksAsked: null, botLastPrompt: 0, botTaskOpen: undefined, botFinished: undefined });
+    botPullReset(chat);
   }
   // True for what only this part understands.
   function botTasksHeard(msg) {
@@ -216,10 +221,11 @@
         if (msg.where !== "cloud") return false;
         botTasksHost = msg.tasks === true;
         botNewsHost = msg.taskNews === true;
+        botPullsHost = msg.pulls === true;
         botNews.waits = 0;
         botTasksSince = Date.now();
         for (const c of chats.values()) {
-          c.botTasksAsked = null;
+          Object.assign(c, { botTasksAsked: null, botPullAsked: 0, botPullAt: 0 });
           for (const t of botTaskAll(c)) {
             if (t.status === "running") t.partial = t.kind === "agent";
             if (!botTasksHost && t.page) c[t.kind === "agent" ? "agents" : "bgTasks"].delete(t.id);
@@ -230,6 +236,7 @@
         return false;
       case "exit": if (chat) botTasksAskSoon(chat, 300); return false;
       case "chatTasks": if (chat) botTasksTold(chat, msg); return true;
+      case "pull": if (chat) botPullTold(chat, msg); return true;
       case "taskTranscript": if (chat) botStepsTold(chat, msg); return true;
       case "taskNews": if (chat) botNewsTold(chat, msg); return true;
       case "taskStopped": {
@@ -253,9 +260,6 @@
   }
 
   // ---- the list ----------------------------------------------------------------------------------
-  // The line shows for work that runs, or that this app or the last prompt began. What ended
-  // before that is in the list when something else shows the line.
-  const botTasksShow = (chat) => chat.previews.size > 0 || botTaskAll(chat).some((t) => t.status === "running" || botTaskOver(t) && !t.old);
   // Puts the nodes into `box` in this order and moves as few as it can: one that stays put keeps
   // its press, its scroll and what is open in it.
   function botPut(box, want) {
@@ -340,7 +344,7 @@
     // One that ended unseen has no time to show.
     botText(c.time, running || item.completedAt ? taskElapsed(((running ? Date.now() - (botHostBehind || 0) : item.completedAt) - item.startedAt) / 1000) : "");
     if (running) {
-      if (c.icon !== "sign") { c.icon = "sign"; c.mark.replaceChildren((c.sign ||= botWork.make()).canvas); }
+      if (c.icon !== "sign") { c.icon = "sign"; c.mark.replaceChildren((c.sign ||= botWork.make({ colors: BOT_BOARD_COLORS })).canvas); }
       botWork.show(c.sign, agent ? (item.tool ? botSign(item.tool) : "think") : item.kind === "preview" || told?.port ? "web" : "run");
     } else if (c.icon !== item.status) { c.icon = item.status; c.mark.innerHTML = item.status === "stopped" ? ICON("stop", 13) : ICON(item.status === "error" ? "x" : "check", 15); }
     // What an agent does now. Of a command the last line it printed; before that the command itself,
@@ -420,11 +424,11 @@
   let botTaskHeads = null;
   function botTasksHeads() {
     if (botTaskHeads) return botTaskHeads;
-    const now = () => chats.get(activeId), running = el("div", "task-section", "Running "), runs = el("span", "finished-count");
+    const now = () => chats.get(activeId), running = el("div", "task-section"), label = el("span", "", "Running"), runs = el("span", "finished-count");
     const head = el("div", "task-section finished-head"), toggle = el("button", "finished-toggle"), count = el("span", "finished-count"), failed = el("span", "finished-failed"), caret = el("span", "task-section-caret"), clear = el("button", "finished-clear", "Clear");
     caret.innerHTML = ICON("caret-down", 12);
     toggle.type = clear.type = "button";
-    running.append(runs);
+    running.append(label, " ", runs);
     toggle.append(el("span", "finished-label", "Finished"), count, failed, caret);
     toggle.addEventListener("click", () => {
       const chat = now();
@@ -435,14 +439,17 @@
     });
     clear.addEventListener("click", (e) => { e.stopPropagation(); clearFinishedTasks(now()); });
     head.append(toggle, clear);
-    return botTaskHeads = { running, runs, finished: head, toggle, count, failed, empty: el("div", "task-empty", "No tasks yet.") };
+    return botTaskHeads = { running, label, runs, finished: head, toggle, count, failed, empty: el("div", "task-empty", "No tasks yet.") };
   }
   function botTasksDraw(chat) {
     const body = els.tasksDrawerBody, steps = chat.tasksView === "transcript", agent = steps && chat.agents.get(chat.transcriptAgentId);
     if (steps && !agent) { chat.tasksView = "list"; chat.transcriptAgentId = null; }
     els.tasksDrawerBack.classList.toggle("hidden", !agent);
     els.tasksDrawer.classList.toggle("in-transcript", !!agent);
-    botText(els.tasksDrawerTitle, agent ? agent.label || "Subagent" : "Background tasks");
+    // With a pull request or changes in it the panel is about the repository.
+    const top = agent ? [] : botPullDraw(chat), pull = !agent && !!botPullOf(chat), { name, branch } = botBarWhere(chat, pull && chat.botPull);
+    botText(els.tasksDrawerTitle, agent ? agent.label || "Subagent" : pull ? name : "Background tasks");
+    if (pull && branch) els.tasksDrawerTitle.dataset.of = branch; else delete els.tasksDrawerTitle.dataset.of;
     if (agent) return botStepsDraw(chat, agent, body);
     const all = [...botTaskAll(chat), ...chat.previews.values()].filter((t) => t.status !== "asking");
     const running = all.filter((t) => t.status === "running").sort((a, b) => a.startedAt - b.startedAt);
@@ -451,13 +458,14 @@
     if (chat.botTaskOpen === undefined && all.length) chat.botTaskOpen = all.length === 1 ? all[0].id : "";
     const shown = chat.botFinished ?? !running.length, bad = shown ? 0 : finished.filter((t) => t.status === "error").length;
     const heads = botTasksHeads(), card = (t) => botTaskCard(chat, t);
+    botText(heads.label, pull ? "Background tasks" : "Running");
     botText(heads.runs, String(running.length));
     botText(heads.count, String(finished.length));
     botText(heads.failed, bad ? bad + " failed" : "");
     heads.toggle.setAttribute("aria-expanded", String(shown));
     heads.finished.classList.toggle("collapsed", !shown);
     const want = shown ? finished : finished.filter((t) => t.id === chat.botTaskOpen);
-    botPut(body, !all.length ? [heads.empty] : [...(running.length ? [heads.running, ...running.map(card)] : []), ...(finished.length ? [heads.finished, ...want.map(card)] : [])]);
+    botPut(body, !all.length ? pull ? top : [...top, heads.empty] : [...top, ...(running.length ? [heads.running, ...running.map(card)] : []), ...(finished.length ? [heads.finished, ...want.map(card)] : [])]);
     if (chat.tasksDrawerOpen) botNewsAsk(chat, [...running, ...want]);
   }
 
@@ -556,26 +564,8 @@
     for (const p of chat.diffCollapsedFiles) if (!paths.has(p)) chat.diffCollapsedFiles.delete(p);
     if (!chat.diffFiles.length) chat.diffDrawerOpen = false;
     if (chat.id === activeId) syncGitBar(chat);
+    botPullAsk(chat);
   }
-  function botBarName(chat, onBranch) {
-    const repo = chat.botRepo, name = repo ? repo.root.split("/").pop() : "", branch = repo ? repo.branch : onBranch ? chat.branch : folderLabel(chat.cwd);
-    const box = els.gitBarBranch, mark = name + "\n" + branch;
-    if (box.dataset.mark === mark && box.childNodes.length) return;
-    box.dataset.mark = mark;
-    box.title = repo ? `${repo.root}, ${branch}` : "";
-    // A phone has no room for it over the composer and shows it in Diffs (phone.css).
-    const head = els.gitDrawerHead?.querySelector(".git-diff-drawer-title"), of = [...new Set([name, branch])].filter(Boolean).join(" · ");
-    if (head) of ? head.dataset.of = of : delete head.dataset.of;
-    box.replaceChildren(...(name && branch ? [el("span", "bot-bar-repo", name), " · "] : []), branch || name);
-  }
-  // Pictures and renames change no line: "+0 -0" said nothing changed.
-  function botBarStat(chat) {
-    const plain = !chat.diffInsertions && !chat.diffDeletions, n = chat.diffFiles.length;
-    els.gitStatAdd.classList.toggle("bot-plain", plain);
-    els.gitStatDel.classList.toggle("hidden", plain);
-    if (plain) els.gitStatAdd.textContent = `${n} file${n === 1 ? "" : "s"}`;
-  }
-
   // Diffs draws again after every turn, and as often as the composer. A file that did not change
   // keeps its node: what is unfolded in it stays, and so does the place being read.
   const botDiffs = { of: "", files: new Map() }; // a file's path -> { file, holder, node }
