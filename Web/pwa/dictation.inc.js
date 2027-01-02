@@ -895,7 +895,8 @@
         delete entry.said;
         better = better?.trim() || was.text;
         entry.text = whole(better);
-        if (!chat.queue?.includes(entry)) return;
+        // The chat was removed meanwhile, or its queue emptied.
+        if (chats.get(chat.id) !== chat || !chat.queue?.includes(entry)) return;
         // It goes now, or waits for the turn that runs: as any other message, drawn where it stood.
         const rows = new Set(chat.messagesEl.children);
         flushQueuedIfIdle(chat);
