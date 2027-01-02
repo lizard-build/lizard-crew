@@ -128,12 +128,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   if (/\bdie before\b/.test(text) && process.env.FAKE_CLAUDE_LOG && !existsSync(process.env.FAKE_CLAUDE_LOG + ".died")) { appendFileSync(process.env.FAKE_CLAUDE_LOG + ".died", ""); process.exit(1); }
   note({ prompt: text, model, mode });
-  text = text.replace(/^\u200b{3}<handoff>[^]*?\u200c{3}/, ""); // host/src/handoff.rs
+  const whole = text; // as claude keeps it: what host/src/handoff.rs put before the words too
+  text = text.replace(/^\u200b{3}<handoff>[^]*?\u200c{3}/, "");
   lastText = text;
   init();
   // "background": a job that goes on after the reply.
   if (/\bbackground\b/.test(text)) out({ type: "system", subtype: "background_tasks_changed", session_id: sessionId, tasks: [{ task_id: "b1", task_type: "local_bash" }] });
-  save({ type: "user", uuid: randomUUID(), message: { role: "user", content: text } });
+  save({ type: "user", uuid: randomUUID(), message: { role: "user", content: whole } });
   if (tasks.prompt(text)) return; // agents and background commands (fake-tasks.mjs)
   if ((pendingTool = asks.ask(text)) || asks.trouble(text)) return; // fake-asks.mjs
   // "run": asks for Bash; "use the mac": asks for a Mac tool; a prompt that starts with "ask me": a question; with "make a plan": a plan.

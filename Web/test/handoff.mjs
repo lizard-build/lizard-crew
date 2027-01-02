@@ -59,6 +59,10 @@ export default async function handoff({ step, evaluate, waitFor, screenshot, sle
     const before = { all: await titles(), id: await evaluate(active), said: await reads() };
     await openModels();
     await screenshot("menu");
+    // The sheet's next row starts below the last agent.
+    const over = desk ? null : await evaluate(`(() => { const last = [...document.querySelectorAll("#model-menu .bot-over-pick button")].at(-1), next = last.closest(".phone-sheet-row").nextElementSibling;
+      const a = last.getBoundingClientRect().bottom, b = next.getBoundingClientRect().top; return b + 1 < a ? { last: a, next: b } : null; })()`);
+    must(!over, over);
     await press("ChatGPT");
     await closeSheet();
     await waitFor(`${field} === "Continue with ChatGPT" && /GPT/.test(${model})`);
@@ -128,7 +132,6 @@ export default async function handoff({ step, evaluate, waitFor, screenshot, sle
     await evaluate(`[...${room}.querySelectorAll(".msg-user .bubble.editable")].at(-1).click()`);
     await waitFor(`${room}.querySelector(".msg-edit")`, 4000);
     await screenshot("edit");
-    console.log(JSON.stringify(await evaluate(`[...${room}.children].map((r) => [r.className.slice(0, 20), r.dataset.turnIndex, r.innerText.slice(0, 20)])`)));
     await evaluate(`(() => { const t = ${room}.querySelector(".msg-edit"); t.value = "back to you, please"; t.dispatchEvent(new Event("input")); t.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); })()`);
     const now = await until((l) => l.includes("> back to you, please") && /^You said: back to you, please/.test(l.at(-1)), "the edited message");
     await sleep(1500);

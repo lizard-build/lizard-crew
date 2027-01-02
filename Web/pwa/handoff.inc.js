@@ -182,12 +182,17 @@
     append(chat, row);
     return row;
   }
+  // The message before or after a row: a phone keeps other elements between them (.phone-room).
+  function botRowBy(row, way) {
+    do row = row?.[way]; while (row && !row.classList.contains("msg"));
+    return row;
+  }
   // Above the message as it goes out (deliverPrompt): once, whatever becomes of that message.
   const botOverLines = new WeakMap();
   function botOverDraw(chat, silent) {
     const from = chat.botFrom;
     if (!from || silent) return;
-    const old = botOverLines.get(from), next = old?.nextElementSibling;
+    const old = botOverLines.get(from), next = botRowBy(old, "nextElementSibling");
     if (old?.isConnected && next?.classList.contains("msg-user")) return;
     old?.remove();
     botOverLines.set(from, botOverLine(chat, botNameOf(chat)));
@@ -205,7 +210,7 @@
     const at = !request.initial && chat.historyCursor?.kind === "earlier" ? chat.historyCursor : null;
     return { harness: at ? at.agent : botAgentOf(chat), botEarlier: !!at || !!chat.botFrom?.gone };
   }
-  const botOverFirst = (row) => !!row?.previousElementSibling?.classList.contains("bot-over") || undefined;
+  const botOverFirst = (row) => !!botRowBy(row, "previousElementSibling")?.classList.contains("bot-over") || undefined;
   const botOverFirstAt = (chat, turnIndex) => botOverFirst([...chat.messagesEl.children].find((r) => r.dataset?.turnIndex === String(turnIndex)));
 
   // ---- the same chat on another device ----------------------------------------------------------
@@ -214,7 +219,8 @@
   function botOverElsewhere(chat, msg) {
     const info = botOverInfo(msg.text);
     if (!info) { if (botOverWaits(chat)) { botOverBack(chat); if (chat.id === activeId) syncComposer(); } return; }
-    if (msg.turnIndex) return;
+    // The list was first (botOverListed): the chat is the new conversation's already.
+    if (msg.turnIndex || chat.sessionId !== info.sessionId) return;
     chat.botFrom = { agent: info.agent, sessionId: info.sessionId, cwd: info.cwd, name: info.name, gone: true, sent: true };
     botTakeAgent(chat, msg.agent);
     botTurnOver(chat);
