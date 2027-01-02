@@ -419,6 +419,44 @@
     target.titleEdited = !!e.titleEdited;
     return true;
   }
+  // The name over the chat: a press on it is a field with the name, and nothing else (build.sh,
+  // renderTabs). The field stands before the tab bar, not in it: the bar is drawn again at any time.
+  let botNaming = null; // { chat, was, box, input }
+  function botNamePress(id) {
+    const chat = chats.get(id);
+    if (!chat || chat.incognito) return;
+    botNameDone(true);
+    const was = chat.title || DEFAULT_TITLE, box = el("div", "bot-naming"), field = el("label"), size = el("span", "", was), input = el("input");
+    input.type = "text";
+    input.value = was;
+    input.maxLength = 200;
+    input.autocomplete = "off";
+    input.setAttribute("aria-label", "Chat name");
+    field.append(size, input); // the hidden text gives the field its width
+    box.append(field);
+    botNaming = { chat, was, box, input };
+    input.addEventListener("input", () => { size.textContent = input.value; });
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.isComposing || !["Enter", "Escape"].includes(e.key)) return;
+      e.preventDefault();
+      botNameDone(e.key === "Enter");
+      els.input.focus();
+    });
+    input.addEventListener("blur", () => botNameDone(true));
+    els.tabs.before(box);
+    input.focus();
+    input.select();
+  }
+  // A press that changed nothing must not count as a name given: the chat would keep "New chat".
+  function botNameDone(save) {
+    const naming = botNaming;
+    if (!naming) return;
+    botNaming = null;
+    naming.box.remove();
+    if (save && naming.input.value !== naming.was) renameChatMenuEntry({ open: true, chat: naming.chat }, naming.input.value);
+    renderTabs();
+  }
   globalThis.__botApplyChatBook = () => botInPlace(botApplyChatBook);
   function botApplyChatBook() {
     const book = globalThis.__botChatBook;
