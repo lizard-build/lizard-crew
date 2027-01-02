@@ -62,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js" "$WEB/pwa/dictation.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/inbox.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/limits.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/bar.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/handoff.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js" "$WEB/pwa/dictation.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -129,8 +129,9 @@ sedi '/^  function renderSettingsConnection() {$/,/^  }$/d
   }
   s/^        hostVersion = msg.version || 0;$/        hostVersion = msg.version || 0; botHostReady(msg);/
   s/^      case "ownModels": case/      case "agentAccounts": botTakeAccounts(msg); break; case "browserSettings": botTakeBrowser(msg); break;\
+      case "limits": botLimitsHear(msg); break;\
       case "ownModels": case/' "$PANEL_JS"
-for hook in '  function renderSettings() { botRenderSettings(); }' 'settingsTab = botSettingsStart();' 'hostVersion = msg.version || 0; botHostReady(msg);' 'case "agentAccounts": botTakeAccounts(msg); break;'; do
+for hook in '  function renderSettings() { botRenderSettings(); }' 'settingsTab = botSettingsStart();' 'hostVersion = msg.version || 0; botHostReady(msg);' 'case "agentAccounts": botTakeAccounts(msg); break;' 'case "limits": botLimitsHear(msg); break;'; do
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing settings hook $hook" >&2; exit 1; }
 done
 [ "$(grep -acF 'botFileAbout(agent, cfgKey)' "$PANEL_JS")" = 2 ] && ! grep -qaE 'settings-filepick"|renderSettingsConnection|in the cloud sandbox"' "$PANEL_JS" || { echo "build.sh: the settings patch did not apply" >&2; exit 1; }
@@ -159,8 +160,8 @@ for hook in 'return botEfforts(chat);' 'return botEffortTip(chat);' 'efforts: Ar
 done
 [ "$(grep -acE '^    botFitEffort\(chat\);$' "$PANEL_JS")" = 2 ] || { echo "Missing botFitEffort" >&2; exit 1; }
 # A panel that opens later gets the last list too, as Claude's models.
-sedi 's/if (\["ready", "agentReady", "models", "planUsage"\]/if (["ready", "agentReady", "models", "ownModels", "planUsage"]/' "$OUT/src/session-runtime.js"
-grep -qF '"models", "ownModels", "planUsage"]' "$OUT/src/session-runtime.js" || { echo "Missing own-models hook in session-runtime.js" >&2; exit 1; }
+sedi 's/if (\["ready", "agentReady", "models", "planUsage"\]/if (["ready", "agentReady", "models", "ownModels", "planUsage", "limits"]/' "$OUT/src/session-runtime.js"
+grep -qF '"models", "ownModels", "planUsage", "limits"]' "$OUT/src/session-runtime.js" || { echo "Missing own-models hook in session-runtime.js" >&2; exit 1; }
 # Grok's, Gemini's and Pi's marks: Lobe Icons 1.107.0 (lobehub/lobe-icons, MIT), mono, as Studio's Claude and ChatGPT.
 sedi 's/^  const HARNESS_MARKS = {$/  const HARNESS_MARKS = {\
     pi: `<path d="M1 1h16.5v11H12v5.5H6.5V23H1V1zm5.5 5.5V12H12V6.5H6.5z"\/><path d="M17.5 12H23v11h-5.5V12z"\/>`,\
@@ -188,15 +189,37 @@ grep -qF 'fromId !== id && saveViewTimer' "$PANEL_JS"
 # Both layouts show one heading. The sidebar still renders all chat entries.
 sedi '/^  function renderTabs() {$/,/^  }$/s/^    for (const id of order) {$/    for (const id of order) { if (id !== activeId) continue;/' "$PANEL_JS"
 grep -qF 'for (const id of order) { if (id !== activeId) continue;' "$PANEL_JS"
+# The heading is the chat's name, and a press on it renames the chat (botNamePress in
+# Web/pwa/chat-sync.inc.js). Studio's tab also opened a card (bookmarks, the name again, the folder),
+# wore the bookmark and could be dragged among the other tabs.
+for line in '      tab.setAttribute("aria-haspopup", "dialog");' '      if (chat.where === "cloud") {' '      updateTabBookmark(tab, chat);' '      // Custom pointer drag instead of native HTML5 DnD' '      els.tabs.appendChild(tab);'; do
+  [ "$(sed -n '/^  function renderTabs() {$/,/^  }$/p' "$PANEL_JS" | grep -acF -- "$line")" = 1 ] || { echo "build.sh: '$line' is not in renderTabs() exactly once" >&2; exit 1; }
+done
+sedi '/^  function renderTabs() {$/,/^  }$/{
+  s/^    hideTabTip();$/    if (botNaming \&\& botNaming.chat.id !== activeId) return botNameDone(true);/
+  /^      tab.setAttribute("aria-haspopup", "dialog");$/,/^      if (chat.where === "cloud") {$/{
+    /^      if (chat.where === "cloud") {$/!d
+  }
+  s/^      updateTabBookmark(tab, chat);$/      tab.disabled = !!chat.incognito;\
+      tab.setAttribute("aria-label", (tab.disabled ? "" : "Rename ") + chat.title);/
+  /^      \/\/ Custom pointer drag instead of native HTML5 DnD/,/^      els.tabs.appendChild(tab);$/c\
+      tab.addEventListener("click", () => botNamePress(id));\
+      els.tabs.appendChild(tab);
+}' "$PANEL_JS"
+for hook in '    if (botNaming && botNaming.chat.id !== activeId) return botNameDone(true);' '      tab.disabled = !!chat.incognito;' '      tab.addEventListener("click", () => botNamePress(id));'; do
+  [ "$(grep -acF -- "$hook" "$PANEL_JS")" = 1 ] || { echo "build.sh: the chat name patch '$hook' did not apply" >&2; exit 1; }
+done
 sedi '/^  function renderChatMenuList() {$/,/^  }$/ {
   /^    list.innerHTML = "";$/d
   s/^    if (!rows.length) {$/    if (!rows.length) { list.replaceChildren();/
   /^    let bucket = null;$/,/^    list.scrollTop = scrollTop;$/c\
-    const visibleCount = rows.filter((entry) => entry.open).length + historyVisibleLimit;\
-    botPaintRows(list, rows.slice(0, visibleCount));\
+    const listed = botListed(rows, !!(q || mark)), foot = listed.at(-1)?.foot ? listed.pop() : null;\
+    const visibleCount = listed.filter((entry) => entry.open || entry.head).length + historyVisibleLimit;\
+    botPaintRows(list, foot ? [...listed.slice(0, visibleCount), foot] : listed.slice(0, visibleCount));\
     if (list.scrollTop !== scrollTop) list.scrollTop = scrollTop;
+  s/^    historyHasMore = rows.length > visibleCount;$/    historyHasMore = listed.length > visibleCount;/
 }' "$PANEL_JS"
-grep -qF 'botPaintRows(list, rows.slice(0, visibleCount))' "$PANEL_JS"
+[ "$(grep -cF -e 'botPaintRows(list, foot ?' -e 'historyHasMore = listed.length > visibleCount;' "$PANEL_JS")" = 2 ] || { echo "build.sh: the chat list's groups did not apply" >&2; exit 1; }
 sedi '/^  function applySharedPrefs(prefs) {$/,/^  }$/s/^      history = prefs.history || \[\];$/      history = botSameItems(prefs.history || []);/' "$PANEL_JS"
 grep -qF 'history = botSameItems(prefs.history || []);' "$PANEL_JS" || { echo "build.sh: the shared prefs patch did not apply" >&2; exit 1; }
 
@@ -601,8 +624,8 @@ STARTUP="$OUT/src/panel/startup.js"
 # mounted its own chats, then restore any input before the host connects.
 sedi 's/^    shellReady() {$/    shellReady() { if (screen.querySelector("#first-chat")) return;/' "$STARTUP"
 grep -qF 'if (screen.querySelector("#first-chat")) return;' "$STARTUP"
-sedi 's/^          els.root.inert = false;$/          els.root.inert = false; restoreFirstView(); botSectionsStart();/' "$PANEL_JS"
-grep -qF 'els.root.inert = false; restoreFirstView(); botSectionsStart();' "$PANEL_JS"
+sedi 's/^          els.root.inert = false;$/          els.root.inert = false; restoreFirstView(); botSectionsStart(); botLimitsStart();/' "$PANEL_JS"
+grep -qF 'els.root.inert = false; restoreFirstView(); botSectionsStart(); botLimitsStart();' "$PANEL_JS"
 # The sections (Web/pwa/sections.inc.js): each knows its last open chat, a chat opened from
 # elsewhere brings its section, and what the panel closes or swaps by itself does not. The next
 # new chat goes by the last one of the user's own, not by a bot's agent.
@@ -681,13 +704,14 @@ one '      const ctx = chimeCtx;'
 sedi 's/^      const ctx = chimeCtx;$/&\
       botChimeRings();/' "$PANEL_JS"
 one '      botChimeRings();'
-# The line over the composer (Web/pwa/tasks.inc.js): background work by claude's own events and the
-# host's word, and the changes of the repository the chat works in.
+# The line over the composer (Web/pwa/bar.inc.js) and what it knows (Web/pwa/tasks.inc.js): the pull
+# request and its checks, background work by claude's own events and the host's word, and the changes
+# of the repository the chat works in.
 for line in '    chat.lastEventTs = Date.now(); // feeds the sessionLooksStale idle check' '    noteToolStart(chat, block, card);' '        label: (input.command || "").split("\n")[0].slice(0, 120) || "Background command",' \
     '        isServer: server, url: port ? "localhost:" + port : "",' '    if (!entry || entry.url) return false;' '    agent.msgs.set(message.id, message);' '  function noteToolResult(chat, toolUseId, name, text, isError, shellId, stopServerId) {' \
     '  function scanBgNotice(chat, text) {' '  function scanAgentNotice(chat, text) {' '    replayStamp = 0; // back to live time' '    chat.agents.clear();' '|| botIncHeard(msg)) return;' \
-    '    const hasChanges = chat.isRepo && chat.diffFiles.length > 0;' '    els.gitBar.classList.toggle("hidden", !hasChanges && totals.total === 0);' '    const showBranch = chat.isRepo && !!chat.branch;' \
-    '    if ((hasChanges || totals.total > 0) && chat.isRepo && !chat.branch && !chat.branchRequested) {' '    els.gitBarBranch.textContent = showBranch ? chat.branch : folderLabel(chat.cwd);' '      els.gitStatDel.textContent = `-${chat.diffDeletions}`;' \
+    '    const hasChanges = chat.isRepo && chat.diffFiles.length > 0;' '    els.gitBar.classList.toggle("hidden", !hasChanges && totals.total === 0);' '    els.root.classList.toggle("running", on);' \
+    '    if ((hasChanges || totals.total > 0) && chat.isRepo && !chat.branch && !chat.branchRequested) {' '    els.gitBarBranch.textContent = showBranch ? chat.branch : folderLabel(chat.cwd);' '    if (taskTotals(chat).total === 0) closeTasksDrawer();' '    if (chat.tasksDrawerOpen && taskTotals(chat).total > 0) {' '      els.gitStatDel.textContent = `-${chat.diffDeletions}`;' \
     '  function renderTasksDrawer(chat) {' '  function stopTask(chat, item) {' '    return !!chat && [...chat.bgTasks.values()].some((t) => t.status === "running" && t.isServer && !t.url);' '    return !!chat && hostVersion >= 22 && [...chat.bgTasks.values()].some((t) => t.status === "running");' \
     '  function clearFinishedTasks(chat) {' '    else syncTasks(chat);' '  function syncTasksDrawer(chat) {' '  function renderDiffDrawer(chat) {' '    for (const l of String(diffText || "").split("\n")) {' '      if (holder._built) return;' '      else if (!file.diff) holder.appendChild(el("div", "diff-file-binary", "No content changes"));' \
     '      case "gitDiff":' '    if (chat && chat.cwd) post({ type: "gitDiff", id: chat.id, cwd: chat.cwd });'; do one "$line"; done
@@ -710,10 +734,13 @@ sedi 's/^    chat.lastEventTs = Date.now(); \/\/ feeds the sessionLooksStale idl
     botTasksReset(chat);/
   s/|| botIncHeard(msg)) return;$/|| botIncHeard(msg) || botTasksHeard(msg)) return;/' "$PANEL_JS"
 sedi 's/^    const hasChanges = chat.isRepo \&\& chat.diffFiles.length > 0;$/    const hasChanges = (chat.isRepo || !!chat.botRepo) \&\& chat.diffFiles.length > 0;/
-  s/^    els.gitBar.classList.toggle("hidden", !hasChanges \&\& totals.total === 0);$/    els.gitBar.classList.toggle("hidden", !hasChanges \&\& !botTasksShow(chat));/
-  s/^    const showBranch = chat.isRepo \&\& !!chat.branch;$/    const showBranch = !!chat.botRepo || chat.isRepo \&\& !!chat.branch;/
+  s/^    els.gitBar.classList.toggle("hidden", !hasChanges \&\& totals.total === 0);$/    els.gitBar.classList.toggle("hidden", !botBarDraw(chat));/
+  s/^    els.root.classList.toggle("running", on);$/&\
+    botBarTurn();/
+  s/^    if (taskTotals(chat).total === 0) closeTasksDrawer();$/    if (taskTotals(chat).total === 0 \&\& !botPullOf(chat)) closeTasksDrawer();/
+  s/^    if (chat.tasksDrawerOpen \&\& taskTotals(chat).total > 0) {$/    if (chat.tasksDrawerOpen \&\& (taskTotals(chat).total > 0 || botPullOf(chat))) {/
   s/^    if ((hasChanges || totals.total > 0) \&\& chat.isRepo \&\& !chat.branch/    if (!chat.botRepo \&\& (hasChanges || totals.total > 0) \&\& chat.isRepo \&\& !chat.branch/
-  s/^    els.gitBarBranch.textContent = showBranch ? chat.branch : folderLabel(chat.cwd);$/    botBarName(chat, showBranch);/
+  s/^    els.gitBarBranch.textContent = showBranch ? chat.branch : folderLabel(chat.cwd);$/    botBarName(chat);/
   s/^      els.gitStatDel.textContent = `-${chat.diffDeletions}`;$/&\
       botBarStat(chat);/
   s/^  function renderTasksDrawer(chat) {$/& if (els.tasksDrawerBody) return botTasksDraw(chat);/
@@ -735,7 +762,7 @@ sedi '/^      case "gitDiff":$/,/^        break;$/c\
 ' "$PANEL_JS"
 for line in '    if (botTaskEvent(chat, d)) return;' '    botTaskTool(chat, block);' 'label: input.description || (input.command' 'isServer: server && chat.where !== "cloud"' 'entry.url || entry.remote) return false;' 'botPlace(chat, b, true);' \
     'if (botTaskResult(chat, toolUseId, name, text, isError, shellId)) return;' 'function scanBgNotice(chat, text) { if (botTasksHost) return;' 'function scanAgentNotice(chat, text) { if (botTasksHost) return;' '    botTasksPage(chat);' '    botTasksReset(chat);' '|| botTasksHeard(msg)) return;' \
-    'const hasChanges = (chat.isRepo ||' '!hasChanges && !botTasksShow(chat));' 'const showBranch = !!chat.botRepo' 'if (!chat.botRepo && (hasChanges' '    botBarName(chat, showBranch);' '      botBarStat(chat);' 'return botTasksDraw(chat);' 'if (botTaskStop(chat, item)) return;' \
+    'const hasChanges = (chat.isRepo ||' 'els.gitBar.classList.toggle("hidden", !botBarDraw(chat));' '    botBarTurn();' 'total === 0 && !botPullOf(chat)) closeTasksDrawer();' '(taskTotals(chat).total > 0 || botPullOf(chat))) {' 'if (!chat.botRepo && (hasChanges' '    botBarName(chat);' '      botBarStat(chat);' 'return botTasksDraw(chat);' 'if (botTaskStop(chat, item)) return;' \
     '!botTasksHost && [...chat.bgTasks' '!botTasksHost && hostVersion >= 22' '{ botTasksClear(chat);' '{ botTasksSeen(chat);' 'return botDiffsDraw(chat);' '.replace(/\n$/, "").split("\n").filter((l) => l[0] !== "\\")) {' 'if (holder._built || file.brief) return;' 'file.tooBig ? "Too long' '        if (chat) botDiffTold(chat, msg);' '    botDiffAsk(chat);'; do one "$line"; done
 # What an agent asks, what it does and what goes wrong, in plain words (Web/pwa/asks.inc.js): the
 # plan and question cards get buttons and wait alone, tool rows say what a call was about
@@ -987,6 +1014,67 @@ s/^  function setFavicon(href) {$/  let faviconDrawn = "";\
     faviconDrawn = faviconCount + ":" + faviconUnread;/' "$PANEL_MAIN"
 drawn "$PANEL_MAIN" 'if (faviconDrawn === count + ":" + unread) return;'
 drawn "$PANEL_MAIN" 'faviconDrawn = faviconCount + ":" + faviconUnread;'
+# Another agent in the same chat (Web/pwa/handoff.inc.js): the pick waits in chat.botFrom until the
+# next message, which closes the old agent's conversation and carries what the new one needs.
+for line in '      moveNote: typeof opts.moveNote === "string" ? opts.moveNote : null,' 'moveNote: c.moveNote || null' '"lastActivityAt", "moveNote"' \
+    'return chat.harness === "codex" && !chat.codexHasSubmittedTurn ? null : chat.sessionId;' '      resume: resume || resumableSessionId(chat) || undefined,' \
+    '      if (c && c.harness) obj.agent = c.harness;' '          if (d.session_id) chat.sessionId = d.session_id;' '    const silent = !!(opts && opts.silent);' \
+    'text: sentText, images, messageId, promptId:' '    if (chat.harness === "codex") chat.codexHasSubmittedTurn = true;' '    const botSent = botDrawSent(chat,' \
+    'const page = makeChat({ id: "history-" + chat.id, where: chat.where, harness: chat.harness,' '      if (Number.isInteger(msg.totalTurns)) chat.turnIndexCounter += msg.totalTurns;' \
+    '    const botRow = botTurnRow(chat, text, opts);' '        const content = ev.message.content;' '        const text = String(event.text || "").replace(CTX_MARK_RE, "").trim();' \
+    '        chat.tabsContextSent = state.submitted;' '    if (botKeepChoice(chat)) return;' 'chat.botKept = chat.botEdit = null;' \
+    'type: "rewind", id: chat.id, turnIndex, text: newText, images }' 'itemId: edit.itemId, text: input.value })' '    if (chat.harness === "codex") return;' '    if (chat.rewindPending || bubble.classList.contains("editing")) return;' \
+    'closedQuestionIds: t.closedQuestionIds, moveNote: t.moveNote }' '    botDressModels(chat);' 'botPlaceholder(chat) ||'; do one "$line"; done
+sedi 's/^      moveNote: typeof opts.moveNote === "string" ? opts.moveNote : null,$/&\
+      botFrom: opts.botFrom || null,/
+s/moveNote: c.moveNote || null/& , botFrom: c.botFrom || null/
+s/"lastActivityAt", "moveNote"/&, "botFrom"/
+s/closedQuestionIds: t.closedQuestionIds, moveNote: t.moveNote }/closedQuestionIds: t.closedQuestionIds, moveNote: t.moveNote, botFrom: t.botFrom }/
+s/^    botDressModels(chat);$/&\
+    botOverMenu(chat);/
+s/botPlaceholder(chat) ||/botPlaceholder(chat) || botOverHint(chat) ||/
+s/return chat.harness === "codex" \&\& !chat.codexHasSubmittedTurn ? null : chat.sessionId;/return chat.harness === "codex" \&\& !chat.codexHasSubmittedTurn \&\& !chat.botFrom ? null : chat.sessionId;/
+s/^      resume: resume || resumableSessionId(chat) || undefined,$/      resume: resume || !chat.botFrom \&\& resumableSessionId(chat) || undefined,/
+s/^      if (c \&\& c.harness) obj.agent = c.harness;$/      if (c \&\& c.harness) obj.agent = botAgentFor(c, obj);/
+s/^          if (d.session_id) chat.sessionId = d.session_id;$/          if (d.session_id \&\& !botOverHeard(chat, d.session_id)) chat.sessionId = d.session_id;/
+s/^    const silent = !!(opts \&\& opts.silent);.*$/&\
+    botLeaveAgent(chat);/
+s/text: sentText, images, messageId, promptId:/text: sentText, images, messageId, handoff: botOverOut(chat), promptId:/
+s/^    if (chat.harness === "codex") chat.codexHasSubmittedTurn = true;$/&\
+    botOverSent(chat);/
+s/^    const botSent = botDrawSent(chat,/    botOverDraw(chat, silent);\
+&/
+s/const page = makeChat({ id: "history-" + chat.id, where: chat.where, harness: chat.harness,/const pageOf = botPageOf(chat, request), page = makeChat({ id: "history-" + chat.id, where: chat.where, harness: pageOf.harness,/
+s/^      if (Number.isInteger(msg.totalTurns)) chat.turnIndexCounter += msg.totalTurns;$/      if (Number.isInteger(msg.totalTurns) \&\& !page.botEarlier) chat.turnIndexCounter += msg.totalTurns;/
+s/^    const botRow = botTurnRow(chat, text, opts);$/    if (chat.botEarlier \&\& opts) opts = { ...opts, turnIndex: undefined, turnId: undefined };\
+&/
+s/^        const content = ev.message.content;$/&\
+        botOverSeen(chat, content);/
+s/^        const text = String(event.text || "").replace(CTX_MARK_RE, "").trim();$/        botOverSeen(chat, event.text);\
+&/
+s/^        chat.tabsContextSent = state.submitted;$/&\
+        botOverKept(old, chat, state);/
+s/^    if (botKeepChoice(chat)) return;$/    if (botOverWaits(chat) || botKeepChoice(chat)) return;/
+s/chat.botKept = chat.botEdit = null;/& botOverReset(chat);/
+s/type: "rewind", id: chat.id, turnIndex, text: newText, images }/type: "rewind", id: chat.id, turnIndex, text: newText, images, handoff: botOverFirstAt(chat, turnIndex) }/
+s/itemId: edit.itemId, text: input.value })/itemId: edit.itemId, text: input.value, handoff: botOverFirst(row) })/
+s/^    if (chat.harness === "codex") return;$/    if (chat.harness === "codex" || chat.botFrom || !bubble.classList.contains("editable")) return;/
+s/^    if (chat.rewindPending || bubble.classList.contains("editing")) return;$/    if (chat.rewindPending || chat.botFrom || bubble.classList.contains("editing")) return;/' "$PANEL_JS"
+sedi '/^  function toggleModelMenu() {$/,/^  }$/s/^    if (botAcp(activeHarness()) \&\& !botAcpControls(activeHarness())) return;$/    if (botAcp(activeHarness()) \&\& !botAcpControls(activeHarness()) \&\& !botOverMay(chats.get(activeId))) return;/
+/^  function startChatSession(chat, resume) {$/a\
+    if (botOverWaits(chat)) return;
+/^  function receiveHistoryPage(chat, msg) {$/,/^  }$/s/^    page.historyOwner = chat;$/&\
+    page.botEarlier = pageOf.botEarlier;/
+/^  function closeChatNow(id) {$/,/^  }$/s/^    if (!chat) return;$/&\
+    botOverBack(chat);/
+/^  function finishCodexEdit(chat, msg) {$/,/^  }$/s/^    if (chat.historyCursor) {$/    if (chat.historyCursor \&\& chat.historyCursor.kind !== "earlier") {/' "$PANEL_JS"
+for line in 'moveNote: t.moveNote, botFrom: t.botFrom }' '&& !botOverMay(chats.get(activeId))) return;' '    botOverMenu(chat);' 'botOverHint(chat) ||' '      botFrom: opts.botFrom || null,' 'botFrom: c.botFrom || null' '"moveNote", "botFrom"' '!chat.codexHasSubmittedTurn && !chat.botFrom ? null' 'resume: resume || !chat.botFrom && resumableSessionId(chat)' \
+    'obj.agent = botAgentFor(c, obj);' '!botOverHeard(chat, d.session_id)) chat.sessionId' '    botLeaveAgent(chat);' 'handoff: botOverOut(chat), promptId:' '    botOverSent(chat);' '    botOverDraw(chat, silent);' \
+    'harness: pageOf.harness,' '    page.botEarlier = pageOf.botEarlier;' '!page.botEarlier) chat.turnIndexCounter +=' 'if (chat.botEarlier && opts) opts =' '        botOverSeen(chat, content);' '        botOverSeen(chat, event.text);' \
+    '        botOverKept(old, chat, state);' '    if (botOverWaits(chat) || botKeepChoice(chat)) return;' 'chat.botEdit = null; botOverReset(chat);' 'handoff: botOverFirstAt(chat, turnIndex) }' 'handoff: botOverFirst(row) })' \
+    '|| chat.botFrom || !bubble.classList.contains("editable")) return;' 'if (chat.rewindPending || chat.botFrom ||' '    if (botOverWaits(chat)) return;' '    botOverBack(chat);' 'chat.historyCursor.kind !== "earlier") {'; do
+  [ "$(grep -acF -- "$line" "$PANEL_JS")" -ge 1 ] || { echo "build.sh: the handoff patch '$line' did not apply" >&2; exit 1; }
+done
 # A patch that breaks a script stops the page from starting ("Couldn't open chats"): fail here.
 if command -v node >/dev/null; then
   for f in "$PANEL_JS" "$CLOUD_JS" "$CLOUD_PANEL" "$RUNTIME" "$STARTUP" "$PREFS" "$PANEL_MAIN" "$OUT"/bot/*.js "$OUT"/pwa/*.js "$OUT"/pwa/first-run/*.js "$OUT"/flow/*.js "$WEB/pwa/sw.js"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done

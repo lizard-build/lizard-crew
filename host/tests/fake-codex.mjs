@@ -89,7 +89,7 @@ const MODELS = [
   { id: "hidden-x", hidden: true },
 ];
 
-const LIMITS = { limitId: "codex", primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1700000999 }, planType: "plus" };
+const LIMITS = { limitId: "codex", primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: Number(process.env.FAKE_CODEX_RESET || 1700000999) }, planType: "plus" };
 
 async function playTurn(t, turn, text) {
   const threadId = t.id, turnId = turn.id;
@@ -240,7 +240,7 @@ function handle(msg) {
       active.set(t.id, { turn });
       reply(id, { turn: { id: turn.id, status: "inProgress", items: [] } });
       const text = (params.input.find((p) => p.type === "text") || {}).text || "";
-      playTurn(t, turn, text);
+      playTurn(t, turn, text.replace(/^\u200b{3}<handoff>[^]*?\u200c{3}/, "")); // host/src/handoff.rs
       return;
     }
     case "turn/steer": {

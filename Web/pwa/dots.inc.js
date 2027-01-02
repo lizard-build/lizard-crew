@@ -24,6 +24,7 @@
   // Past chats' rows; updateTabDots does the open ones.
   function botPaintPastDots() {
     for (const row of els.chatMenuList?.children || []) if (row.botPast) paintTabDot(row, row.botPast);
+    botRegroup();
   }
   globalThis.__botPaintDots = () => { if (mounted) updateTabDots(); };
   // Reading a chat here reads its result under every id the host knows it by.

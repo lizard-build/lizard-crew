@@ -446,7 +446,7 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone .subbar-actions .icon-btn::after,
 .lizard-phone .phone-pill::after,
 .lizard-phone .composer-box::after,
-.lizard-phone .git-status-bar :is(.git-status-badge, .git-tasks-chip)::after,
+.lizard-phone .git-status-bar::after,
 .phone-row-menu-list::after {
   content: "";
   position: absolute;
@@ -548,33 +548,93 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   top: -54px;
   background: linear-gradient(transparent, rgba(0, 0, 0, 0.8) 58px, #000 82px);
 }
-/* The changes and the background tasks: two buttons on the right over the composer, with the chat
-   beside them. The repository's name is in Diffs (tasks.inc.js). A finger beside them moves the chat. */
+/* One line over the composer (bar.inc.js): what matters most now, with one button for it. On a
+   computer it comes out from under the composer, on a phone it floats over it like the composer. */
+.git-status-bar.git-status-bar { position: relative; gap: 2px; overflow: hidden; font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.lizard-desk .git-status-bar { height: 50px; padding: 0 8px 14px 14px; border-radius: 16px 16px 0 0; }
 .lizard-phone .git-status-bar {
-  gap: 6px;
-  height: 34px;
+  height: 42px;
   margin: 0 0 8px;
-  padding: 0 4px;
-  border-radius: 0;
-  background: none;
-}
-.lizard-phone .composer:has(> .git-status-bar:not(.hidden)),
-.lizard-phone .git-status-bar { pointer-events: none; }
-.lizard-phone .composer > :not(.git-status-bar),
-.lizard-phone .git-status-bar > * { pointer-events: auto; }
-.lizard-phone .git-status-bar .git-bar-spacer { pointer-events: none; }
-.lizard-phone .git-status-bar :is(.git-bar-ic, .git-bar-branch) { display: none; }
-.lizard-phone .git-status-bar :is(.git-status-badge, .git-tasks-chip) {
-  position: relative;
-  height: 34px;
-  padding: 0 13px;
+  padding: 0 4px 0 12px;
   border: 1px solid transparent;
+  border-radius: 21px;
   background: rgba(40, 40, 43, 0.96);
   box-shadow: var(--glass-shine);
-  font-size: 13px;
+  font-size: 14px;
 }
-/* 34 px to see, 44 px to press. */
-.lizard-phone .git-status-bar :is(.git-status-badge, .git-tasks-chip)::before { content: ""; position: absolute; inset: -5px -3px; }
+/* Beside the composer a finger moves the chat. */
+.lizard-phone .composer:has(> .git-status-bar:not(.hidden)) { pointer-events: none; }
+.lizard-phone .composer > * { pointer-events: auto; }
+/* How far the checks are: it grows from the left, with a soft edge that cuts no word. */
+.bot-bar-fill { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, rgba(251, 191, 36, 0.12) calc(100% - 40px), rgba(251, 191, 36, 0)); transition: width 1s linear; pointer-events: none; }
+.git-status-bar button { flex: none; margin: 0; border: 0; font-family: var(--font-family); cursor: pointer; }
+/* The title is cut only when the rest has gone; beside a task's name its time always stays. */
+.git-status-bar .bot-bar-say {
+  position: relative;
+  display: grid;
+  flex: 1;
+  grid-template-columns: 20px minmax(0, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  background: none;
+  color: var(--text-primary);
+  font-size: inherit;
+  line-height: inherit;
+  text-align: left;
+  white-space: nowrap;
+}
+.bot-bar-mark { display: grid; flex: none; place-items: center; width: 20px; height: 20px; color: var(--text-secondary); }
+.bot-bar-mark :is(svg, canvas) { display: block; }
+.bot-bar-mark canvas { width: 20px; height: 20px; }
+.bot-bar-mark[data-kind="ok"] { color: var(--control-primary); }
+.bot-bar-mark[data-kind="bad"] { color: var(--other-red); }
+.git-status-bar .bot-bar-say.bot-bar-timed { grid-template-columns: 20px minmax(0, max-content) minmax(max-content, 1fr); }
+.bot-bar-title { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; }
+.bot-bar-sub { min-width: 0; overflow: hidden; color: var(--text-secondary); text-overflow: ellipsis; }
+.git-status-bar .git-status-badge { position: relative; height: 26px; padding: 0 8px; background: none; }
+.git-status-bar .git-status-badge:hover { background: rgba(255, 255, 255, 0.08); }
+.git-status-bar .bot-bar-act { position: relative; height: 26px; margin-left: 6px; padding: 0 12px; border-radius: 13px; background: rgba(255, 255, 255, 0.12); color: #fff; font-size: inherit; font-weight: 500; line-height: 18px; white-space: nowrap; }
+.git-status-bar .bot-bar-act:hover { background: rgba(255, 255, 255, 0.2); }
+.git-status-bar .bot-bar-act.main { background: #fff; color: #181818; }
+.git-status-bar .bot-bar-act.main:hover { background: #dfe3ea; }
+.git-status-bar .bot-bar-more { position: relative; display: grid; place-items: center; width: 26px; height: 26px; margin-left: 2px; padding: 0; border-radius: 13px; background: none; color: var(--text-secondary); }
+.git-status-bar .bot-bar-more:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-primary); }
+.bot-bar-more svg { transform: rotate(180deg); }
+/* The open panel has its own arrow. */
+.chat-stack.drawer-settled ~ .composer .bot-bar-more { display: none; }
+.git-status-bar button:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.45); outline-offset: -2px; }
+.git-status-bar button.hidden { display: none; }
+/* The panel does not touch the line on a phone. */
+.lizard-phone .chat-stack.drawer-settled ~ .composer .git-status-bar { border-radius: 21px; }
+/* The changed lines are in the panel on a phone: here they would push the words out. */
+.lizard-phone .git-status-bar .git-status-badge { display: none; }
+.lizard-phone .git-status-bar .bot-bar-act { height: 32px; padding: 0 14px; border-radius: 16px; }
+.lizard-phone .git-status-bar .bot-bar-more { width: 34px; height: 34px; }
+.lizard-phone .git-status-bar :is(.bot-bar-act, .bot-bar-more)::before { content: ""; position: absolute; inset: -5px -2px; }
+
+.tasks-drawer .git-diff-drawer-title[data-of] { color: var(--text-primary); font-size: var(--fs-sub); }
+.tasks-drawer .git-diff-drawer-title[data-of]::after { color: var(--text-secondary); font-size: inherit; }
+/* What works is yellow in the line and in the panel. */
+.tasks-drawer .task-card-status.running { color: #fbbf24; }
+/* The pull request over the background work in the panel: its checks, each with its time. */
+.bot-pull { display: flex; flex-direction: column; padding-bottom: 6px; }
+.tasks-drawer .bot-pull-row { display: flex; flex: none; align-items: center; gap: 10px; min-height: 32px; padding: 0 10px; border: 0; border-radius: 9px; background: none; color: var(--text-primary); font-family: var(--font-family); font-size: var(--fs-sub); line-height: 18px; text-align: left; text-decoration: none; font-variant-numeric: tabular-nums; }
+.tasks-drawer button.bot-pull-row { cursor: pointer; }
+@media (hover: hover) { .tasks-drawer .bot-pull-row:is([href], button):hover { background: rgba(255, 255, 255, 0.04); } }
+.bot-pull-nr { flex: none; }
+.bot-pull-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-pull-side { display: flex; flex: none; gap: 6px; color: var(--text-secondary); }
+.bot-check.bad .bot-pull-side { color: var(--other-red); }
+.bot-check .bot-bar-mark circle { stroke: rgba(255, 255, 255, 0.16); }
+.bot-check .bot-bar-mark .far { stroke: #fbbf24; }
+.bot-pull-more { padding: 4px 10px 6px 40px; color: var(--text-secondary); font-size: var(--fs-small); line-height: 18px; }
+.bot-pull-side :is(.git-stat-add, .git-stat-del) { font: 600 12px/18px var(--font-mono); }
+.lizard-desk :is(.bot-pull-diff, .bot-pull.only-diff) { display: none; }
+.lizard-phone .tasks-drawer .bot-pull-row { min-height: 44px; }
+.lizard-phone .bot-pull-head .bot-pull-name { display: -webkit-box; padding: 6px 0; line-height: 20px; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* Room under the last message for the floating composer. A spacer, not padding-bottom: Safari
    leaves a flex scroller's bottom padding out of what it scrolls (Chrome counts it). */
 .lizard-phone .chat-messages { padding-bottom: 0; }
@@ -678,8 +738,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   overflow: hidden;
 }
 .lizard-phone .git-diff-drawer-head { min-height: 44px; }
-/* Whose changes: the line over the composer says it on a computer. */
-.lizard-phone .git-diff-drawer-title[data-of]::after {
+/* Whose changes and whose pull request. */
+.git-diff-drawer-title[data-of]::after {
   content: attr(data-of);
   margin-left: 8px;
   color: var(--text-tertiary);
@@ -687,8 +747,6 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   font-weight: 400;
 }
 .lizard-phone .chat-stack.drawer-shown ~ .composer .bot-pocket::before { top: -42px; background: #000; }
-/* The line over the composer (tasks.inc.js): the repository, then its branch, on a computer. */
-:is(.lizard-phone, .lizard-desk) .bot-bar-repo { color: var(--text-primary); }
 :is(.lizard-phone, .lizard-desk) .git-stat-add.bot-plain { color: var(--text-secondary); }
 
 /* Background tasks (tasks.inc.js): a row each, as tall as what it says, and the panel as tall as
@@ -825,8 +883,10 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .phone-sheet .mode-btn,
 .phone-sheet .model-btn,
 .phone-sheet .usage-btn { min-height: 36px; }
-.phone-sheet { max-height: calc(100% - var(--phone-top) - 80px); overflow-y: auto; }
-.phone-sheet-row { flex-wrap: wrap; }
+/* It ends above the message box: a tap there closes it. */
+.phone-sheet { max-height: calc(100% - var(--phone-top) - 152px); overflow-y: auto; }
+/* Never squeezed by the sheet's height: an open menu would run over the row below. The sheet scrolls. */
+.phone-sheet-row { flex-wrap: wrap; flex-shrink: 0; }
 /* A control's menu opens in place, under its row, and pushes the rows below down. */
 .phone-sheet .model-picker,
 .phone-sheet .usage-picker { display: contents; }
@@ -1815,9 +1875,28 @@ body.lizard-desk.chat-menu-docked .chat-subbar {
   font-size: 15px;
   font-weight: 500;
 }
+.lizard-desk .chat-tab.active { cursor: text; }
 .lizard-desk .chat-tab.active:hover { background: rgba(255, 255, 255, 0.06); }
+.lizard-desk .chat-tab.active:disabled { background: transparent; cursor: default; }
 .lizard-desk .chat-tab.active::before,
 .lizard-desk .chat-tab.active::after { display: none; }
+/* The name pressed: a field on the same spot, as wide as its text (chat-sync.inc.js botNamePress). */
+.bot-naming { display: flex; flex: 1 1 auto; min-width: 0; }
+.bot-naming + .chat-tabs { display: none; }
+.bot-naming label {
+  display: grid;
+  min-width: 80px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  cursor: text;
+}
+.bot-naming span,
+.bot-naming input { grid-area: 1 / 1; min-width: 0; font: 500 15px/normal var(--font-family); }
+.bot-naming span { overflow: hidden; padding-right: 2px; white-space: pre; visibility: hidden; }
+.bot-naming input { width: 0; min-width: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--text-primary); }
 
 /* Messages: 14 px text on 23 px lines. */
 .lizard-desk .chat-messages { padding-top: 12px; gap: 24px; }

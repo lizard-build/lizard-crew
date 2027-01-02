@@ -320,14 +320,18 @@
   const botRows = new WeakMap();
   function botPaintRows(list, entries) {
     const rows = entries.map((entry) => {
+      if (entry.head) return botListHead(entry);
+      if (entry.foot) return botListFoot(entry);
       const target = entry.chat || entry.item;
       const stamp = JSON.stringify([entry.open, target.id, entry.title, entry.cwd, target.where, target.moving,
-        target.bookmarkColor, entry.ts && relTime(entry.ts), target.incognito && ["incognito", botIncLeft(target)]]);
+        target.bookmarkColor, entry.ts && relTime(entry.ts), target.incognito && ["incognito", botIncLeft(target)], botRowStamp(target)]);
       const cached = botRows.get(target);
       let row = cached?.row;
       if (!row || row.parentNode !== list || cached.stamp !== stamp || row.classList.contains("editing")) {
         row = chatMenuRow(entry);
         if (target.incognito) botIncRow(row, target);
+        botRowUntil(row, target);
+        if (botCanMark(target)) botRowSigns(row, target);
         row.addEventListener("pointerenter", e => {
           clearTimeout(botHoverTimer);
           if (e.pointerType !== "mouse" || target.id === activeId || navigator.connection?.saveData) return;
@@ -415,6 +419,44 @@
     target.titleEdited = !!e.titleEdited;
     return true;
   }
+  // The name over the chat: a press on it is a field with the name, and nothing else (build.sh,
+  // renderTabs). The field stands before the tab bar, not in it: the bar is drawn again at any time.
+  let botNaming = null; // { chat, was, box, input }
+  function botNamePress(id) {
+    const chat = chats.get(id);
+    if (!chat || chat.incognito) return;
+    botNameDone(true);
+    const was = chat.title || DEFAULT_TITLE, box = el("div", "bot-naming"), field = el("label"), size = el("span", "", was), input = el("input");
+    input.type = "text";
+    input.value = was;
+    input.maxLength = 200;
+    input.autocomplete = "off";
+    input.setAttribute("aria-label", "Chat name");
+    field.append(size, input); // the hidden text gives the field its width
+    box.append(field);
+    botNaming = { chat, was, box, input };
+    input.addEventListener("input", () => { size.textContent = input.value; });
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.isComposing || !["Enter", "Escape"].includes(e.key)) return;
+      e.preventDefault();
+      botNameDone(e.key === "Enter");
+      els.input.focus();
+    });
+    input.addEventListener("blur", () => botNameDone(true));
+    els.tabs.before(box);
+    input.focus();
+    input.select();
+  }
+  // A press that changed nothing must not count as a name given: the chat would keep "New chat".
+  function botNameDone(save) {
+    const naming = botNaming;
+    if (!naming) return;
+    botNaming = null;
+    naming.box.remove();
+    if (save && naming.input.value !== naming.was) renameChatMenuEntry({ open: true, chat: naming.chat }, naming.input.value);
+    renderTabs();
+  }
   globalThis.__botApplyChatBook = () => botInPlace(botApplyChatBook);
   function botApplyChatBook() {
     const book = globalThis.__botChatBook;
@@ -433,7 +475,8 @@
         if (waits) botUnpaint(chat);
         chat.sessionId = to;
         changed = true;
-        if (waits) maybeReplay(chat);
+        if (botOverListed(chat, book.chats.get(to)) && !chat.turnRunning) { botForgetRows(chat); chat.historyNav = null; chat.messagesEl.replaceChildren(); maybeReplay(chat); }
+        else if (waits) maybeReplay(chat);
       }
     }
     for (const h of history) {
@@ -485,7 +528,8 @@
     // The settings the host runs the chat with (another app may have switched them).
     for (const c of chats.values()) {
       const e = c.sessionId && book.chats.get(c.sessionId);
-      if (!e?.spec || e.tab !== c.id || botBusy(c)) continue;
+      if (!e?.spec || e.tab !== c.id || botBusy(c) || c.botFrom) continue;
+      if (e.agent && e.agent !== c.harness) { botTakeAgent(c, e.agent, e.spec); changed = true; }
       const next = { model: e.spec.model || c.model, effort: e.spec.effort || c.effort, mode: e.spec.permissionMode || c.mode };
       if (next.model === c.model && next.effort === c.effort && next.mode === c.mode) continue;
       Object.assign(c, next);
@@ -515,6 +559,7 @@
       const e = h.sessionId && book.chats.get(h.sessionId);
       if (!e) continue;
       if (botTitle(h, e)) changed = true;
+      if (e.agent && e.agent !== h.harness) { Object.assign(h, { harness: e.agent, model: undefined, effort: undefined }); changed = true; }
       if (e.updatedAt > 0 && e.updatedAt !== h.ts) { h.ts = e.updatedAt; changed = true; }
     }
     for (const [sid, e] of book.chats) {
@@ -641,6 +686,7 @@
   globalThis.__botPromptElsewhere = (msg) => {
     const chat = chats.get(msg?.id);
     if (!chat || !mounted || botPromptMine(msg)) return;
+    botOverElsewhere(chat, msg);
     // An edit made in another app: cut this copy back to the edited turn, as that app did, and
     // put the new words there. Without the turn here, the edit just runs on below.
     const turn = Number(msg.turnIndex) || 0;
@@ -648,7 +694,7 @@
     if (row) {
       const images = (Array.isArray(msg.images) ? msg.images : []).map((im) => ({ mediaType: im.mediaType, dataUrl: `data:${im.mediaType};base64,${im.data}` }));
       chat.turnIndexCounter = turn - 1;
-      resendEdited(chat, turn, String(msg.text || ""), images, { row, edit: {} });
+      resendEdited(chat, turn, String(msg.text || "").replace(CTX_MARK_RE, "").trim(), images, { row, edit: {} });
       return;
     }
     // questionReplyId: an answer to a ChatGPT question card, which closes the card here too.

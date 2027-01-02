@@ -10,7 +10,7 @@
   let botStayTimer;
   function botWakeChat() {
     const chat = chats.get(activeId);
-    if (!chat || chat.harness !== "claude" || chat.where !== "cloud" || chat.turnRunning || chat.sessionFailure || chat.backgroundDeferred) return;
+    if (!chat || chat.botFrom || chat.harness !== "claude" || chat.where !== "cloud" || chat.turnRunning || chat.sessionFailure || chat.backgroundDeferred) return;
     if (!connected || !hostReady || backgroundRestoring || Date.now() - (botWoken.get(chat.id) || 0) < BOT_WAKE_AGAIN_MS) return;
     if (!chat.started) startChatSession(chat);
     if (chat.started && post({ type: "chatWake", id: chat.id })) botWoken.set(chat.id, Date.now());

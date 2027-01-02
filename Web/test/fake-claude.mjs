@@ -6,7 +6,7 @@
 //   FAKE_CLAUDE_START_MS   how long it takes to come up (hooks, plugins, MCP servers): it reads nothing before
 //   FAKE_CLAUDE_LOG        a file that gets a line per start, control request and prompt (warm.mjs)
 //   FAKE_CLAUDE_REFUSE     control requests it does not know, by subtype, with commas
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -30,7 +30,8 @@ const file = join(dir, sessionId + ".jsonl");
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const save = (o) => appendFileSync(file, JSON.stringify({ ...o, sessionId, cwd, timestamp: new Date().toISOString() }) + "\n");
 let pendingTool = null, n = 0, streaming = false, stop = false, context = 10;
-note({ start: true, cwd, model, mode, effort: opt("--effort"), resume: opt("--resume"), flag: args.includes("--mcp-config"),
+// asks: the host only asks it something (ask_claude in daemon.rs), no chat.
+note({ start: true, asks: args.includes("--no-session-persistence") || undefined, cwd, model, mode, effort: opt("--effort"), resume: opt("--resume"), flag: args.includes("--mcp-config"),
   config: process.env.CLAUDE_CONFIG_DIR, memory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY !== "1" });
 if (args.includes("--resume") && process.env.FAKE_CLAUDE_LOG && !existsSync(file)) { console.error("No conversation found with session ID: " + sessionId); process.exit(1); }
 
@@ -80,6 +81,9 @@ function control(id, req) {
     return out({ type: "control_response", response: { subtype: ok ? "success" : "error", request_id: id, ...(ok ? { response: {} } : { error: `No task found with ID: ${req.task_id}` }) } });
   }
   if (req.subtype === "interrupt") tasks.interrupt();
+  // The plan's limits are what the test wrote down (limits.mjs).
+  const usage = join(home, "usage.json");
+  if (req.subtype === "get_usage" && existsSync(usage)) return out({ type: "control_response", response: { subtype: "success", request_id: id, response: { rate_limits_available: true, rate_limits: JSON.parse(readFileSync(usage)).claude } } });
   if ((process.env.FAKE_CLAUDE_REFUSE || "").split(",").includes(req.subtype) || req.subtype === "set_permission_mode" && req.mode === "bypassPermissions" && !mayBypass)
     return out({ type: "control_response", response: { subtype: "error", request_id: id, error: "refused" } });
   if (req.subtype === "set_model") model = req.model || "claude-opus-5-5";
@@ -119,7 +123,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (msg.type !== "user") return;
-  const text = promptText(msg);
+  let text = promptText(msg);
   // Dictated words to put in order (host/src/tidy.rs): one answer, no session.
   if (opt("--system-prompt")?.includes("clean up dictated text")) {
     note({ tidy: text });
@@ -128,11 +132,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   if (/\bdie before\b/.test(text) && process.env.FAKE_CLAUDE_LOG && !existsSync(process.env.FAKE_CLAUDE_LOG + ".died")) { appendFileSync(process.env.FAKE_CLAUDE_LOG + ".died", ""); process.exit(1); }
   note({ prompt: text, model, mode });
+  const whole = text; // as claude keeps it: what host/src/handoff.rs put before the words too
+  text = text.replace(/^\u200b{3}<handoff>[^]*?\u200c{3}/, "");
   lastText = text;
   init();
   // "background": a job that goes on after the reply.
   if (/\bbackground\b/.test(text)) out({ type: "system", subtype: "background_tasks_changed", session_id: sessionId, tasks: [{ task_id: "b1", task_type: "local_bash" }] });
-  save({ type: "user", uuid: randomUUID(), message: { role: "user", content: text } });
+  save({ type: "user", uuid: randomUUID(), message: { role: "user", content: whole } });
   if (tasks.prompt(text)) return; // agents and background commands (fake-tasks.mjs)
   if ((pendingTool = asks.ask(text)) || asks.trouble(text)) return; // fake-asks.mjs
   // "run": asks for Bash; "use the mac": asks for a Mac tool; a prompt that starts with "ask me": a question; with "make a plan": a plan.

@@ -117,6 +117,26 @@ async fn diff_of(id: &str, cwd: &str, dirs: &[&str], brief: bool) -> Value {
     first.unwrap_or_else(|| json!({ "type": "gitDiff", "id": id, "cwd": home, "isRepo": false, "files": [], "insertions": 0, "deletions": 0 }))
 }
 
+/// The branch that is checked out in `dir`; None off any branch and outside a repository.
+pub async fn branch_of(dir: &str) -> Option<String> {
+    Some(read(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"], MAX_OUTPUT).await?.trim().to_owned())
+}
+
+/// Where `origin` is.
+pub async fn origin_of(dir: &str) -> Option<String> {
+    Some(read(dir, &["remote", "get-url", "origin"], MAX_OUTPUT).await?.trim().to_owned())
+}
+
+/// Whether `dir` has work that `head`, the last commit of its branch on the remote, lacks: edits of
+/// tracked files, or commits after it. A branch that only fell behind has none.
+pub async fn unpushed(dir: &str, head: &str) -> bool {
+    if read(dir, &["status", "--porcelain", "--untracked-files=no"], MAX_OUTPUT).await.is_some_and(|out| !out.trim().is_empty()) {
+        return true;
+    }
+    let here = read(dir, &["rev-parse", "HEAD"], MAX_OUTPUT).await.unwrap_or_default();
+    here.trim() != head && read(dir, &["merge-base", "--is-ancestor", head, "HEAD"], MAX_OUTPUT).await.is_some()
+}
+
 /// The folder a path of the chat's is in: the nearest one that is there. None for claude's own
 /// scratch folder, whose repositories are experiments.
 fn near(path: &str) -> Option<String> {
@@ -695,6 +715,28 @@ mod tests {
         assert_eq!((&c["root"], &c["current"], &c["files"]), (&json!(clean.path()), &json!("main"), &json!([])));
         // None at all.
         assert_eq!(reply("c1", &ask(json!([]), true)).await[0]["isRepo"], false);
+    }
+
+    #[tokio::test]
+    async fn knows_work_that_is_not_pushed() {
+        let tmp = two_branches();
+        assert_eq!(branch_of(tmp.path()).await.as_deref(), Some("main"));
+        let head = tmp.run(&["rev-parse", "HEAD"]).trim().to_owned();
+        tmp.write("new.txt", "not added");
+        assert!(!unpushed(tmp.path(), &head).await, "a file git does not know is no work of the branch");
+        tmp.commit(DAY2);
+        assert!(unpushed(tmp.path(), &head).await, "a commit after the pushed one");
+        let now = tmp.run(&["rev-parse", "HEAD"]).trim().to_owned();
+        assert!(!unpushed(tmp.path(), &now).await);
+        tmp.write("new.txt", "edited");
+        assert!(unpushed(tmp.path(), &now).await, "an edit");
+        tmp.run(&["checkout", "-q", "--", "new.txt"]);
+        tmp.run(&["checkout", "-q", "--detach", &head]);
+        assert!(!unpushed(tmp.path(), &now).await, "it only fell behind");
+        assert!(!unpushed(tmp.path(), "1111111111111111111111111111111111111111").await, "a commit from elsewhere that is not here yet");
+        assert_eq!(branch_of(tmp.path()).await, None);
+        tmp.run(&["remote", "add", "origin", "https://github.com/o/n.git"]);
+        assert_eq!(origin_of(tmp.path()).await.as_deref(), Some("https://github.com/o/n.git"));
     }
 
     #[tokio::test]

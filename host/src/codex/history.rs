@@ -203,6 +203,19 @@ impl Inner {
         Ok((turns[start..end].to_vec(), next))
     }
 
+    /// The whole conversation, oldest first (handoff.rs). A very long one: its last turns.
+    pub(super) async fn whole_thread(self: &Arc<Self>, thread: &str) -> Result<Vec<Value>, String> {
+        self.start_app_server().await?;
+        let (mut pages, mut cursor) = (Vec::new(), Value::Null);
+        for _ in 0..40 {
+            let (turns, next) = self.transcript_page(thread, &cursor, 50).await?;
+            pages.push(turn_events("codex", &turns.iter().collect::<Vec<_>>()));
+            cursor = next;
+            if cursor.is_null() { break; }
+        }
+        Ok(pages.into_iter().rev().flatten().collect())
+    }
+
     pub(super) async fn load_transcript(self: Arc<Self>, msg: Value) {
         let Some(session) = field(&msg, "sessionId").cloned() else { return };
         let id = chat_id(&msg);
@@ -224,6 +237,7 @@ impl Inner {
                 let mut f = meta;
                 f["events"] = json!([]);
                 f["error"] = json!(e);
+                crate::transcript::join(&mut f, &msg["join"]);
                 self.lock().out.send(f);
                 return;
             }
@@ -234,25 +248,10 @@ impl Inner {
                 .or_else(|| (!st.default_model.is_empty()).then(|| st.default_model.clone())).unwrap_or_else(|| "codex".into())
         };
         let exclude = array(&msg, "excludeTurnIds");
-        let mut events = Vec::new();
-        for turn in &turns {
-            if exclude.iter().any(|x| Some(x) == turn.get("id")) {
-                continue;
-            }
-            let stamp = turn.get("startedAt").and_then(Value::as_f64).filter(|t| *t != 0.0).map(|t| iso_ms((t * 1000.0) as i64));
-            for item in array(turn, "items") {
-                for mut ev in replay_item(&model, item).unwrap_or_default() {
-                    ev["historyItemId"] = item.get("id").cloned().unwrap_or(Value::Null);
-                    ev["historyTurnId"] = turn.get("id").cloned().unwrap_or(Value::Null);
-                    if let Some(s) = &stamp {
-                        ev["timestamp"] = json!(s);
-                    }
-                    events.push(ev);
-                }
-            }
-        }
+        let shown: Vec<&Value> = turns.iter().filter(|t| !exclude.iter().any(|x| Some(x) == t.get("id"))).collect();
+        let mut events = turn_events(&model, &shown);
         // Only an unanswered question on the newest page can still take an answer.
-        let mut later = truthy(&cursor);
+        let mut later = truthy(&cursor) || msg.pointer("/join/at").is_some_and(truthy);
         for ev in events.iter_mut().rev() {
             let has_text = ev.pointer("/message/content").and_then(Value::as_array)
                 .map(|c| c.iter().any(|b| text(b, "type") == Some("text"))).unwrap_or(false);
@@ -266,8 +265,28 @@ impl Inner {
         let mut frame = meta;
         frame["events"] = json!(events);
         frame["nextCursor"] = next;
+        crate::transcript::join(&mut frame, &msg["join"]);
         send_transcript_page(&self.lock().out, frame);
     }
+}
+
+/// Turns as the events a page carries.
+fn turn_events(model: &str, turns: &[&Value]) -> Vec<Value> {
+    let mut events = Vec::new();
+    for turn in turns {
+        let stamp = turn.get("startedAt").and_then(Value::as_f64).filter(|t| *t != 0.0).map(|t| iso_ms((t * 1000.0) as i64));
+        for item in array(turn, "items") {
+            for mut ev in replay_item(model, item).unwrap_or_default() {
+                ev["historyItemId"] = item.get("id").cloned().unwrap_or(Value::Null);
+                ev["historyTurnId"] = turn.get("id").cloned().unwrap_or(Value::Null);
+                if let Some(s) = &stamp {
+                    ev["timestamp"] = json!(s);
+                }
+                events.push(ev);
+            }
+        }
+    }
+    events
 }
 
 fn rewind_reply(out: &Out, id: &str, request: &Value, extra: Value) {

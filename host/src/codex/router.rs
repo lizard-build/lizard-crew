@@ -13,8 +13,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// Messages that have nothing to do with which agent runs a chat; the daemon answers them.
-const SHARED_OPS: [&str; 15] = [
-    "pickFolder", "openPath", "stashFile", "gitBranches", "checkoutBranch", "gitDiff", "bashExec", "bashKill",
+const SHARED_OPS: [&str; 16] = [
+    "pickFolder", "openPath", "stashFile", "gitBranches", "checkoutBranch", "gitDiff", "pull", "bashExec", "bashKill",
     "killShell", "probeShellPort", "probeShells", "selfUpdate", "exportChat", "exportChatRead", "exportChatDone",
 ];
 
@@ -266,6 +266,11 @@ impl Router {
     /// conversation got its id. Without them ChatGPT chats reached other apps without a name.
     pub fn take_moves(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.moves)
+    }
+
+    /// The chat's conversation, once Codex began a turn in it.
+    pub fn begun(&self, id: &str) -> Option<String> {
+        self.chats.iter().find(|c| c.id == id && !c.turn_ids.is_empty())?.session_id.clone()
     }
 
     /// The chat that holds each conversation here, by conversation id.
