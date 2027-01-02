@@ -6,7 +6,7 @@
 //   FAKE_CLAUDE_START_MS   how long it takes to come up (hooks, plugins, MCP servers): it reads nothing before
 //   FAKE_CLAUDE_LOG        a file that gets a line per start, control request and prompt (warm.mjs)
 //   FAKE_CLAUDE_REFUSE     control requests it does not know, by subtype, with commas
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -30,7 +30,8 @@ const file = join(dir, sessionId + ".jsonl");
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const save = (o) => appendFileSync(file, JSON.stringify({ ...o, sessionId, cwd, timestamp: new Date().toISOString() }) + "\n");
 let pendingTool = null, n = 0, streaming = false, stop = false, context = 10;
-note({ start: true, cwd, model, mode, effort: opt("--effort"), resume: opt("--resume"), flag: args.includes("--mcp-config"),
+// asks: the host only asks it something (ask_claude in daemon.rs), no chat.
+note({ start: true, asks: args.includes("--no-session-persistence") || undefined, cwd, model, mode, effort: opt("--effort"), resume: opt("--resume"), flag: args.includes("--mcp-config"),
   config: process.env.CLAUDE_CONFIG_DIR, memory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY !== "1" });
 if (args.includes("--resume") && process.env.FAKE_CLAUDE_LOG && !existsSync(file)) { console.error("No conversation found with session ID: " + sessionId); process.exit(1); }
 
@@ -80,6 +81,9 @@ function control(id, req) {
     return out({ type: "control_response", response: { subtype: ok ? "success" : "error", request_id: id, ...(ok ? { response: {} } : { error: `No task found with ID: ${req.task_id}` }) } });
   }
   if (req.subtype === "interrupt") tasks.interrupt();
+  // The plan's limits are what the test wrote down (limits.mjs).
+  const usage = join(home, "usage.json");
+  if (req.subtype === "get_usage" && existsSync(usage)) return out({ type: "control_response", response: { subtype: "success", request_id: id, response: { rate_limits_available: true, rate_limits: JSON.parse(readFileSync(usage)).claude } } });
   if ((process.env.FAKE_CLAUDE_REFUSE || "").split(",").includes(req.subtype) || req.subtype === "set_permission_mode" && req.mode === "bypassPermissions" && !mayBypass)
     return out({ type: "control_response", response: { subtype: "error", request_id: id, error: "refused" } });
   if (req.subtype === "set_model") model = req.model || "claude-opus-5-5";

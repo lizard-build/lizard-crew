@@ -23,6 +23,7 @@ mod daemon;
 mod git;
 mod incognito;
 mod jobs;
+mod limits;
 mod bash;
 mod shells;
 mod tidy;

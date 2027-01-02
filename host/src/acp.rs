@@ -618,6 +618,17 @@ pub async fn models(agent: &str, state: &Path) -> Result<Value> {
     }).await.context("The agent took too long to start.")?
 }
 
+/// What Grok says of the plan's credits (its own /usage asks the same). It opens no session.
+pub async fn billing(state: &Path) -> Result<Value> {
+    let (mut rpc, _) = start("grok", state, &home(), true).await?;
+    timeout(Duration::from_secs(20), async {
+        rpc.call("initialize", json!({
+            "protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"lizard-bot","version":crate::daemon::BUILD}
+        })).await?;
+        Ok(rpc.call("_x.ai/billing", json!({})).await?["config"].take())
+    }).await.context("Grok took too long to say its limits.")?
+}
+
 /// One question to a light model of the agent, with no tools and no chat (tidy.rs): what it wrote.
 pub async fn once(agent: &str, state: &Path, cwd: &Path, prompt: &str) -> Result<String> {
     let (mut rpc, has_key) = start(agent, state, cwd, true).await?;
