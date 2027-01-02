@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import speech from "./dictation-worker.mjs";
 
-export default async function dictation({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk, state, home }) {
+export default async function dictation({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk, state, home, openSettingsAt }) {
   await speech(step);
   const SAID = "So um deploy it. No, wait, tell Mike first.", TIDY = "First tell Mike, then deploy it.";
   const input = `document.getElementById("composer-input")`, mic = `document.getElementById("mic-btn")`;
@@ -23,6 +23,8 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
   const hears = (done, open) => evaluate(`__speech.onmessage({ data: { type: "words", done: ${JSON.stringify(done)}, open: ${JSON.stringify(open)} } })`);
   const starts = async () => { await evaluate(`__speech && (__speech.got = [])`); await press(mic); await waitFor(`${mic}.classList.contains("on") && __speech?.got.includes("sound")`, 5000); };
   const is = async (want) => { const v = await value(); if (v !== want) throw new Error(`the box has ${JSON.stringify(v)}, not ${JSON.stringify(want)}`); };
+  const escape = () => cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  const empty = async (text = "") => { await waitFor(`!document.querySelector(".dict-layer")`, 4000); await evaluate(`${input}.value = ${JSON.stringify(text)}; ${input}.dispatchEvent(new Event("input", { bubbles: true }))`); };
   const log = () => readFileSync(join(state, "claude.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
   await evaluate(`(() => {
@@ -38,11 +40,31 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     Object.defineProperty(navigator, "wakeLock", { configurable: true, value: { request: async () => { const l = { on: true, async release() { this.on = false; } }; __locks.push(l); return l; } } });
     window.__mic = "yes";
     // As iOS does after a while off screen: the audio of so many starts does not run, and resume() never answers.
-    const Audio = window.AudioContext;
+    // And as WebKit has it, the contexts of one rate share an output, which iOS stops without a word: until
+    // all of them let go of it, each says that it runs, and none does (__stopsOutput).
+    const Audio = window.AudioContext, open = window.__open = new Set(), dead = new Set();
     window.__held = 0;
+    const alone = (rate) => { if (![...open].some((a) => a.sampleRate === rate)) dead.delete(rate); };
+    window.__stopsOutput = () => { for (const a of open) { dead.add(a.sampleRate); a.stuck(); } };
     window.AudioContext = class extends Audio {
-      constructor(o) { super(o); window.__audio = this; this.held = window.__held > 0 && window.__held-- > 0; if (this.held) super.suspend(); }
-      resume() { return this.held ? new Promise(() => {}) : super.resume(); }
+      constructor(o) { super(o); this.held = false; this.take(); }
+      take() {
+        window.__audio = this;
+        if (window.__held > 0) { window.__held--; this.held = true; } else this.held = false;
+        if (this.held) super.suspend();
+        else { alone(this.sampleRate); open.add(this); if (dead.has(this.sampleRate)) this.stuck(); }
+      }
+      stuck() { this.deaf = true; super.suspend(); }
+      get state() { return this.deaf ? "running" : super.state; }
+      get currentTime() { return this.held || this.deaf ? this.still ??= super.currentTime : super.currentTime; }
+      resume() {
+        this.still = undefined;
+        if (!open.has(this)) this.take();
+        return this.held ? new Promise(() => {}) : this.deaf ? Promise.resolve() : super.resume();
+      }
+      leave() { open.delete(this); this.deaf = this.held = false; alone(this.sampleRate); }
+      suspend() { this.leave(); return super.suspend(); }
+      close() { this.leave(); return super.close(); }
     };
     navigator.mediaDevices.getUserMedia = async () => {
       if (window.__mic === "no") throw new DOMException("no", "NotAllowedError");
@@ -151,29 +173,88 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
   });
 
   await step("audio that never starts: there is a word about it, and the next time works", async () => {
-    await evaluate(`window.__held = 3`);
+    await evaluate(`window.__held = 99`);
     await press(mic);
     await waitFor(`${mic}.classList.contains("on")`, 2000);
     await hears([], []);
     if (await evaluate(`${input}.placeholder.includes("Listening")`)) throw new Error("it says it listens, and hears nothing");
-    await waitFor(`document.body.innerText.includes("No sound from the microphone")`, 9000);
+    await waitFor(`document.body.innerText.includes("No sound from the microphone")`, 12000);
+    await evaluate(`window.__held = 0`);
     await waitFor(`!${mic}.classList.contains("on") && !document.querySelector(".dict-layer")`, 2000);
     await is("Draft one two!");
     await starts();
     await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   });
 
+  // iOS has stopped the page's output. What was open then must not make the microphone deaf.
+  await step("the microphone hears after the page's output was stopped", async () => {
+    await starts();
+    await escape();
+    if (await evaluate(`__open.size`)) throw new Error("its audio stays open after the recording");
+    await evaluate(`__stopsOutput()`);
+    const at = Date.now();
+    await starts();
+    await escape();
+    return `${Date.now() - at} ms`;
+  });
+
+  await step("also when another sound of the page holds on to that output", async () => {
+    await evaluate(`window.__other = new AudioContext(); __stopsOutput()`);
+    const at = Date.now();
+    await starts();
+    const ms = Date.now() - at;
+    await hears(["four"], []);
+    await is("Draft one two! four");
+    if (await evaluate(`__audio.sampleRate === __other.sampleRate`)) throw new Error("it is on the output that stands still");
+    await escape();
+    await evaluate(`__other.close()`);
+    if (ms > 2000) throw new Error(`it took ${ms} ms`);
+    // The next time it is quick again.
+    await starts();
+    await escape();
+    return `${ms} ms`;
+  });
+
+  await step("nor when the finish sound has rung before", async () => {
+    const turn = `document.querySelector('[data-key="s:Completion sound"]').click()`, ring = async () => { await openSettingsAt("General"); await waitFor(`!!document.querySelector('[data-key="s:Completion sound"]')`, 2000); await evaluate(turn); };
+    await ring();
+    if (await evaluate(`__open.size`) !== 1) throw new Error("the finish sound does not ring");
+    await evaluate(`document.getElementById("settings-close").click()`);
+    await evaluate(`__stopsOutput()`);
+    await starts();
+    if (await evaluate(`__open.size`) !== 1) throw new Error("the finish sound is still open");
+    await escape();
+    // Left alone, it goes by itself.
+    await ring();
+    await sleep(200);
+    await evaluate(turn);
+    await evaluate(`document.getElementById("settings-close").click()`);
+    if (await evaluate(`__open.size`) !== 1) throw new Error("the finish sound did not ring again");
+    await waitFor(`!__open.size`, 4000);
+  });
+
+  await step("stopped before any sound, the host's log says what was there instead", async () => {
+    await evaluate(`window.__held = 9`);
+    await press(mic);
+    await sleep(900);
+    await press(mic);
+    await evaluate(`window.__held = 0`);
+    await waitFor(`!document.querySelector(".dict-layer")`, 8000);
+    await empty("Draft one two!");
+    const line = readFileSync(join(state, "host.log"), "utf8").split("\n").findLast((l) => l.includes("speech: microphone:")) || "";
+    if (!/stopped before any sound, granted in \d+: \d+ suspended 0\.0 s, \d+ suspended 0\.0 s, 0 pieces/.test(line)) throw new Error("the log has: " + line);
+  });
+
   await step("audio that came to a stop does not keep the last words", async () => {
     await starts();
-    await evaluate(`(__audio.held = true, Object.getPrototypeOf(AudioContext.prototype).suspend.call(__audio))`);
+    await evaluate(`(__audio.held = true, __audio.stuck())`);
     await press(mic);
     await waitFor(`${input}.value.includes(${JSON.stringify(TIDY)})`, 9000);
     await waitFor(`!document.querySelector(".dict-layer")`, 4000);
     await evaluate(`${input}.value = "Draft one two!"; ${input}.dispatchEvent(new Event("input", { bubbles: true }))`);
   });
 
-  const lit = `document.querySelector(".composer-box").classList.contains("dict-lit")`, escape = () => cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  const empty = async (text = "") => { await waitFor(`!document.querySelector(".dict-layer")`, 4000); await evaluate(`${input}.value = ${JSON.stringify(text)}; ${input}.dispatchEvent(new Event("input", { bubbles: true }))`); };
+  const lit = `document.querySelector(".composer-box").classList.contains("dict-lit")`;
 
   await step("the light comes with the sound, not before", async () => {
     await evaluate(`window.__takes = 900`);
@@ -199,8 +280,10 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
   await step("sound that is lost comes back, and the words stay", async () => {
     await starts();
     await hears(["before"], []);
-    await evaluate(`window.__first = __audio; __speech.got = []; (__audio.held = true, Object.getPrototypeOf(AudioContext.prototype).suspend.call(__audio))`);
-    await waitFor(`__audio !== __first && __speech.got.includes("sound") && ${lit}`, 9000);
+    await evaluate(`(__audio.held = true, __audio.stuck())`);
+    await sleep(400);
+    await evaluate(`__speech.got = []`);
+    await waitFor(`__speech.got.includes("sound") && ${lit}`, 9000);
     await is("Draft one two! before");
     if (!await evaluate(`${mic}.classList.contains("on")`)) throw new Error("it stopped");
     await escape();
@@ -209,7 +292,7 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
   await step("sound that does not come back: the words stay, and there is a word about it", async () => {
     await starts();
     await hears(["before"], []);
-    await evaluate(`window.__held = 9; (__audio.held = true, Object.getPrototypeOf(AudioContext.prototype).suspend.call(__audio))`);
+    await evaluate(`window.__held = 99; (__audio.held = true, __audio.stuck())`);
     // The box has words in it, so what it would say when empty stands over it.
     await waitFor(`document.querySelector(".dict-note:not([hidden])")?.textContent === "One moment…"`, 5000);
     await screenshot("dictation-note");

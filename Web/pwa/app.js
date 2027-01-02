@@ -883,6 +883,15 @@
       tx.onerror = tx.onabort = () => reject(tx.error);
     });
   }
+  // The browser's tabs share one sign-in, and each keeps its own copy of it in memory. A refresh
+  // token works once: a tab that sent the one another tab had used signed them all out. So they
+  // renew it one at a time, from what is saved by then (cloud.js). An app has one page.
+  if (db && navigator.locks) window.__botRenewAlone = (renew) => navigator.locks.request("lizard-bot-sign-in", async () => {
+    const { studioCloudAuth: saved, studioCloud: state } = await readLocal();
+    // Another tab signed in to another account: this one starts again with it.
+    if (saved && state?.user?.id !== local.studioCloud?.user?.id) { location.reload(); return new Promise(() => {}); }
+    return renew(saved || null);
+  });
   const SESSION = "lizardBot.session", RESCUE = "lizardBot.signIn";
   let session = {};
   if (app) session = app.storage.session;

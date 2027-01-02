@@ -111,6 +111,10 @@ sedi 's/^    const h = HARNESSES.find((x) => x.id === id);$/    const h = botMen
 for hook in 'botMenuHarnesses().find(' 'harnessLabel(botFace(chat));' 'const current = chat ? botFace(chat)' 'of botMenuHarnesses())' 'if (h.id === "pi") {' 'else if (!harnessReady[h.id]) row' 'botChooseHarness(chat, h.id)' 'const face = botFace(chat), id' 'harnessLabel(face);' 'HARNESS_ICON(face, 13)' 'botMenuModels(chat, agent), chat' '    botDressModels(chat);' 'if (botFace(chat) === "claude") refresh'; do
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing Pi hook $hook" >&2; exit 1; }
 done
+# A list in an agent's form opens the app's menu (botSelect in Web/pwa/sections.inc.js).
+sedi 's/^        label\.appendChild(field);$/&\
+        if (field.tagName === "SELECT" \&\& !field.multiple) botSelect(field);/' "$PANEL_JS"
+grep -qF '!field.multiple) botSelect(field);' "$PANEL_JS" || { echo "build.sh: the form's list patch did not apply" >&2; exit 1; }
 # The Settings window (Web/pwa/settings.inc.js): General, Computer, Agents and Models in place of
 # Studio's tabs. Studio's file editor stays, without its row of files (each is a screen of its own).
 sedi '/^  function renderSettings() {$/,/^  }$/c\
@@ -674,6 +678,11 @@ s/^  function setActive(id) {$/&\
 one '<button id="mic-btn" class="icon-btn mic-btn" type="button"></button>'
 one '    if (id !== activeId) globalThis.__botDictation?.leave();'
 one 'changed: autosize, submit: sendPrompt, ready: botTidyReady, tidy: botTidy,'
+# The chime's AudioContext goes when it has rung: left open, it makes the microphone deaf (botChimeQuiet).
+one '      const ctx = chimeCtx;'
+sedi 's/^      const ctx = chimeCtx;$/&\
+      botChimeRings();/' "$PANEL_JS"
+one '      botChimeRings();'
 # The line over the composer (Web/pwa/tasks.inc.js): background work by claude's own events and the
 # host's word, and the changes of the repository the chat works in.
 for line in '    chat.lastEventTs = Date.now(); // feeds the sessionLooksStale idle check' '    noteToolStart(chat, block, card);' '        label: (input.command || "").split("\n")[0].slice(0, 120) || "Background command",' \

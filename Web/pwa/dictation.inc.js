@@ -132,6 +132,22 @@
       if (document.activeElement === input) input.setSelectionRange(end, end);
     }
 
+    // ---- the page's sound ------------------------------------------------------------------------
+    // In WebKit all AudioContexts of a page with the same rate share one output. iOS stops it while the
+    // app is off screen, and a context left open keeps it that way: each new one joins it, is "running"
+    // at once, and its clock stands still (webkit.org/b/276687). So none is left open: the chime closes
+    // its own (botChimeQuiet), and this one is suspended between recordings. It is kept because its
+    // module is there already: the next recording starts sooner, and without the network. Some seconds
+    // after a recording it goes all the same: until then other apps do not get their sound back.
+    let ear = null, earTimer = 0; // { audio, up: the module's promise, ready: it is there }
+    function opened(rate) {
+      const audio = new (globalThis.AudioContext || globalThis.webkitAudioContext)(rate ? { sampleRate: rate } : {}), one = { audio };
+      one.up = audio.audioWorklet.addModule("/pwa/dictation-mic.js").then(() => { one.ready = true; });
+      one.up.catch((e) => { one.failed = e; if (ear === one) { ear = null; audio.close().catch(() => {}); } });
+      return one;
+    }
+    const pause = (one) => { one.audio.suspend().catch(() => {}); return one; };
+
     // ---- the recording ---------------------------------------------------------------------------
     // The one spoken last, those of the chats, those of the browser (Safari names only one).
     const LANGS = () => [kept(), ...langs(), ...(navigator.languages || [navigator.language]), "en"].filter(Boolean);
@@ -155,6 +171,8 @@
         let here = null;
         try { here = localStorage.getItem(HERE); } catch {}
         if (here && !worker) engine().postMessage({ type: "warm", base: BOT_SPEECH, langs: LANGS() });
+        // In the apps, where a page may open it without a press. Suspended at once, it never starts.
+        if (here && !ear && (globalThis.__botIOS || globalThis.__botMac)) try { ear = pause(opened()); } catch {}
       }, away() ? 5 * 60_000 : 1500);
     }
     document.addEventListener("visibilitychange", rest);
@@ -210,10 +228,10 @@
       } catch { me.dims = true; }
     }
 
-    // The microphone is on once it is heard, not once it is granted: after a while off screen iOS may
-    // hold the page's sound back, and then resume() neither works nor fails. Each try starts anew, the
-    // later ones in another way. So it goes too when the sound is lost later: a call, a headset that
-    // went. What was said until then stays with the worker.
+    // The microphone is on once it is heard, not once it is granted: iOS may hold the page's sound back,
+    // and then resume() neither works nor fails, or says it did. Each try starts anew, the later ones in
+    // another way. So it goes too when the sound is lost later: a call, a headset that went. What was
+    // said until then stays with the worker.
     async function microphone(me, w) {
       for (let times = 0; times < 5; times++) {
         const asked = performance.now(), tried = [];
@@ -232,9 +250,9 @@
           if (!goes(me)) { stream?.getTracks().forEach((t) => t.stop()); return; }
           if (n === 1) { ready?.(); grant = Math.round(performance.now() - asked); }
           if (stream) why = await hears(me, w, stream, n === 3);
-          if (!goes(me)) return;
-          if (!why) { tell("microphone", asked, [`try ${n}, granted in ${grant}`, ...tried].join("; ")); on = true; break; }
-          tried.push(why);
+          if (why) tried.push(why);
+          if (!goes(me)) { if (why) tell("microphone", asked, `stopped before any sound, granted in ${grant}: ` + tried.join("; ")); return; }
+          if (!why) { tell("microphone", asked, [`try ${n}, granted in ${grant}` + (me.second ? ", second output" : ""), ...tried].join("; ")); on = true; break; }
           // It runs and hears nothing at all: switched off, or it leaves out silence. It may yet come.
           if (n === 3 && me.runs) { tell("microphone", asked, "silent: " + tried.join("; ")); hint("No sound yet"); on = true; break; }
           me.close?.();
@@ -275,46 +293,76 @@
     }
     // One try. "" when there is sound, or else what was there instead.
     async function hears(me, w, stream, session) {
-      const track = stream.getAudioTracks()[0], began = performance.now(), is = navigator.audioSession;
+      const track = stream.getAudioTracks()[0], is = navigator.audioSession, lines = [];
       if (session && is) try { is.type = "play-and-record"; } catch {}
-      const audio = new (globalThis.AudioContext || globalThis.webkitAudioContext)();
-      me.close = () => {
+      botChimeQuiet();
+      let loud = null, pieces = 0;
+      // What a context says of itself proves nothing: it runs when its clock does.
+      const runs = (one) => one.audio.currentTime > one.from, resume = (one) => { one.audio.resume().catch(() => {}); };
+      const shut = (one) => { one.off?.(); one.audio.onstatechange = null; one.audio.close().catch(() => {}); };
+      let was = ""; // as it was before it was closed
+      const report = () => [...lines.map((one) => `${one.audio.sampleRate} ${one.failed ? one.failed.name || one.failed : one.audio.state} ${(one.audio.currentTime - one.from).toFixed(1)} s`),
+        `${pieces} pieces`, track.readyState !== "live" ? track.readyState : track.muted ? "muted" : ""].filter(Boolean).join(", ");
+      const mine = me.close = () => {
+        was = report();
         me.close = me.mic = null;
         me.runs = false;
         stream.getTracks().forEach((t) => t.stop());
-        audio.close().catch(() => {});
+        for (const one of lines) {
+          if (ear || !one.ready || !runs(one) || one.audio.state === "closed") { shut(one); continue; }
+          one.off?.();
+          one.audio.onstatechange = null;
+          ear = pause(one);
+          clearTimeout(earTimer);
+          earTimer = setTimeout(() => { if (ear !== one) return; ear = null; shut(one); rest(); }, 5000);
+        }
         if (session && is) try { is.type = "auto"; } catch {}
       };
       me.track = track;
-      const mine = me.close, resume = () => { audio.resume().catch(() => {}); };
-      let pieces = 0, loud = false, failed = null;
-      audio.audioWorklet.addModule("/pwa/dictation-mic.js").then(() => {
-        if (me.close !== mine) return;
-        const mic = new AudioWorkletNode(audio, "bot-mic", { numberOfOutputs: 1 });
-        mic.port.onmessage = ({ data }) => {
-          if (d !== me || me.close !== mine) return;
-          if (!data) return end(me);
-          pieces++;
-          me.runs = true;
-          me.came = performance.now();
-          if (!loud) {
-            if (!data.loud) return; // digital silence: a microphone that is on hears something in any room
-            loud = me.loud = true;
-            me.mic = mic;
-            if (me.state === "on") { light.start(button); hint(me.text ? "" : "Listening…"); }
-          }
-          light.level(data.loud);
-          w.postMessage({ type: "sound", x: data.x, loud: data.loud }, [data.x.buffer]);
-        };
-        audio.createMediaStreamSource(stream).connect(mic).connect(audio.destination);
-      }).catch((e) => { failed = e; });
-      resume();
-      // A call, or another app, took the sound for a while.
-      audio.addEventListener("statechange", () => { if (me.close === mine && loud && goes(me) && audio.state !== "running") resume(); });
+      const join = (one) => {
+        lines.push(one);
+        one.from = one.audio.currentTime;
+        // A call, or another app, took the sound for a while.
+        one.audio.onstatechange = () => { if (me.close === mine && loud === one && goes(me) && one.audio.state !== "running") resume(one); };
+        resume(one);
+        one.up.then(() => {
+          if (me.close !== mine || loud) return;
+          const mic = new AudioWorkletNode(one.audio, "bot-mic", { numberOfOutputs: 1 }), from = one.audio.createMediaStreamSource(stream);
+          one.off = () => { one.off = mic.port.onmessage = null; mic.port.postMessage("end"); from.disconnect(); mic.disconnect(); };
+          mic.port.onmessage = ({ data }) => {
+            if (d !== me || me.close !== mine || loud && loud !== one) return;
+            if (!data) return end(me);
+            pieces++;
+            me.runs = true;
+            me.came = performance.now();
+            if (!loud) {
+              if (!data.loud) return; // digital silence: a microphone that is on hears something in any room
+              loud = one;
+              me.loud = true;
+              me.mic = mic;
+              me.second = one !== lines[0];
+              for (const other of lines.splice(0)) if (other === one) lines.push(one); else shut(other);
+              if (me.state === "on") { light.start(button); hint(me.text ? "" : "Listening…"); }
+            }
+            light.level(data.loud);
+            w.postMessage({ type: "sound", x: data.x, loud: data.loud }, [data.x.buffer]);
+          };
+          from.connect(mic).connect(one.audio.destination);
+        }).catch((e) => { one.failed = e; });
+      };
+      const kept = ear;
+      ear = null;
+      join(kept && kept.audio.state !== "closed" ? kept : opened());
+      // A clock that stands still after half a second: a context at another rate has an output of its own.
       // A headset takes a second or two to give sound, once the audio runs.
-      while (!loud && !failed && goes(me) && track.readyState === "live" && performance.now() - began < (audio.state === "running" ? 3000 : 1200)) await new Promise((go) => setTimeout(go, 40));
-      if (loud) return "";
-      return failed ? String(failed.name || failed) : [audio.state, `${pieces} pieces`, track.readyState !== "live" ? track.readyState : track.muted ? "muted" : ""].filter(Boolean).join(" ");
+      for (let began = performance.now(), moved = 0; !loud && goes(me) && track.readyState === "live";) {
+        const now = performance.now();
+        if (!moved && lines.some((one) => !one.failed && runs(one))) moved = now;
+        if (lines.length < 2 && (lines[0].failed || !moved && now - began > 500)) try { join(opened(lines[0].audio.sampleRate === 48000 ? 44100 : 48000)); } catch { break; }
+        else if (lines.every((one) => one.failed) || now > (moved ? moved + 3000 : began + 2500)) break;
+        await new Promise((go) => setTimeout(go, 40));
+      }
+      return loud ? "" : was || report();
     }
     // All the sound is with the worker.
     function end(me) {
@@ -751,6 +799,20 @@
       sweep() { sweeping = performance.now(); loud = 0.3; },
       end() { if (frame && !dying) { dying = performance.now(); loud = 0; } },
     };
+  }
+
+  // The sound of a finished chat (Studio's playDoneChime) is over: its AudioContext goes. One that stays
+  // open makes the microphone deaf after a while off screen (botDictation, the page's sound).
+  let botChimeTimer = 0;
+  function botChimeQuiet() {
+    clearTimeout(botChimeTimer);
+    const ctx = chimeCtx;
+    chimeCtx = null;
+    ctx?.close().catch(() => {});
+  }
+  function botChimeRings() {
+    clearTimeout(botChimeTimer);
+    botChimeTimer = setTimeout(botChimeQuiet, 2500);
   }
 
   // The dictated text put in order by an agent the user has signed in to (host/src/tidy.rs). Nothing
