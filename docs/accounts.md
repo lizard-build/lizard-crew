@@ -43,7 +43,10 @@ goes on in a new conversation that gets what was said so far, as with another ag
 book keeps whose each conversation is (`owners`), from its first turn on. Codex's server is one for
 all chats, so it starts again once no chat of the last account works.
 
-A bot's chat does not go on by itself; its next message uses the account that has something left.
+A bot's chat does not go on by itself; its next message uses the account that has something left. With
+ChatGPT the host begins the new conversation then (`bot_leaves` in `host/src/bots/hub.rs`), for a message of the
+user's, a routine or another bot: the bot's chat is no chat of the list, so no app knows whose it is. A
+conversation in a bot's History stays the last account's: OpenAI refuses a message there until that one is in use.
 
 ## Frames
 
