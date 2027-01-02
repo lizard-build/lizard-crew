@@ -6,8 +6,18 @@
     const el = (s) => `document.querySelector(${JSON.stringify(s)})`, room = `document.querySelector(".chat-messages:not(.hidden)")`;
     const reads = () => evaluate(`[...${room}.children].filter((n) => n.matches(".msg") && n.getClientRects().length && n.innerText.trim()).map((n) => n.matches(".bot-over") ? "— " + n.innerText.trim() : n.matches(".msg-user") ? "> " + n.querySelector(".bubble").innerText.trim() : n.innerText.trim().split("\\n")[0])`);
     const list = () => evaluate(`[...document.querySelector(".chat-menu-list").children].filter((n) => n.getClientRects().length).map((n) => n.matches(".bot-list-head") ? "# " + n.textContent.trim() : n.matches(".bot-list-foot") ? "= " + [...n.children].map((b) => b.firstChild.data + " " + b.lastChild.textContent).join(", ") : n.querySelector(".chat-menu-row-title")?.textContent)`);
+    // The driver sometimes types the first letter only, while the keyboard comes up: what is missing is typed again.
+    const write = async (text) => {
+      await tap(el("#composer-input")); await sleep(900);
+      for (let i = 0; i < 4; i++) {
+        const has = await evaluate(`(() => { const c = document.getElementById("composer-input"); return c.value ?? c.innerText; })()`), got = String(has).replace(/\n$/, "");
+        if (got === text) return;
+        if (!text.startsWith(got)) throw new Error("typed " + JSON.stringify(got));
+        await act({ op: "type", text: text.slice(got.length) }); await sleep(700);
+      }
+    };
     const send = async (text, reply) => {
-      await tap(el("#composer-input")); await act({ op: "type", text }); await sleep(300); await tap(el("#send-btn"));
+      await write(text); await tap(el("#send-btn"));
       await waitFor(`${room}.innerText.includes(${JSON.stringify(reply)}) && !document.getElementById("send-btn").classList.contains("busy")`, 30000); await sleep(900);
     };
     const row = (t) => `[...document.querySelectorAll(".chat-menu-item")].find((r) => r.querySelector(".chat-menu-row-title")?.textContent === ${JSON.stringify(t)})`;
@@ -16,7 +26,7 @@
     try {
       await waitFor(opened, 480000); await sleep(1500);
       // A chat at its plan's limit: the card, and its time in the list.
-      await tap(el("#composer-input")); await act({ op: "type", text: "plan out 5400" }); await sleep(300); await tap(el("#send-btn"));
+      await write("plan out 5400"); await tap(el("#send-btn"));
       const stop = (t) => `[...${room}.querySelectorAll(".bot-stop button")].find((b) => b.textContent.startsWith(${JSON.stringify(t)}))`, says = () => evaluate(`${room}.querySelector(".bot-stop")?.innerText.replace(/\\s+/g, " ")`);
       await waitFor(`${stop("Continue at")}?.getClientRects().length > 0`, 30000); await sleep(900); await screenshot("limit"); console.log("SIM card", await says());
       check(await evaluate(`!!${stop("Continue with ChatGPT")}`), "the other agent is offered", await says());
