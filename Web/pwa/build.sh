@@ -62,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/limits.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js" "$WEB/pwa/dictation.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/limits.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/bar.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js" "$WEB/pwa/dictation.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -682,13 +682,14 @@ one '      const ctx = chimeCtx;'
 sedi 's/^      const ctx = chimeCtx;$/&\
       botChimeRings();/' "$PANEL_JS"
 one '      botChimeRings();'
-# The line over the composer (Web/pwa/tasks.inc.js): background work by claude's own events and the
-# host's word, and the changes of the repository the chat works in.
+# The line over the composer (Web/pwa/bar.inc.js) and what it knows (Web/pwa/tasks.inc.js): the pull
+# request and its checks, background work by claude's own events and the host's word, and the changes
+# of the repository the chat works in.
 for line in '    chat.lastEventTs = Date.now(); // feeds the sessionLooksStale idle check' '    noteToolStart(chat, block, card);' '        label: (input.command || "").split("\n")[0].slice(0, 120) || "Background command",' \
     '        isServer: server, url: port ? "localhost:" + port : "",' '    if (!entry || entry.url) return false;' '    agent.msgs.set(message.id, message);' '  function noteToolResult(chat, toolUseId, name, text, isError, shellId, stopServerId) {' \
     '  function scanBgNotice(chat, text) {' '  function scanAgentNotice(chat, text) {' '    replayStamp = 0; // back to live time' '    chat.agents.clear();' '|| botIncHeard(msg)) return;' \
-    '    const hasChanges = chat.isRepo && chat.diffFiles.length > 0;' '    els.gitBar.classList.toggle("hidden", !hasChanges && totals.total === 0);' '    const showBranch = chat.isRepo && !!chat.branch;' \
-    '    if ((hasChanges || totals.total > 0) && chat.isRepo && !chat.branch && !chat.branchRequested) {' '    els.gitBarBranch.textContent = showBranch ? chat.branch : folderLabel(chat.cwd);' '      els.gitStatDel.textContent = `-${chat.diffDeletions}`;' \
+    '    const hasChanges = chat.isRepo && chat.diffFiles.length > 0;' '    els.gitBar.classList.toggle("hidden", !hasChanges && totals.total === 0);' '    els.root.classList.toggle("running", on);' \
+    '    if ((hasChanges || totals.total > 0) && chat.isRepo && !chat.branch && !chat.branchRequested) {' '    els.gitBarBranch.textContent = showBranch ? chat.branch : folderLabel(chat.cwd);' '    if (taskTotals(chat).total === 0) closeTasksDrawer();' '    if (chat.tasksDrawerOpen && taskTotals(chat).total > 0) {' '      els.gitStatDel.textContent = `-${chat.diffDeletions}`;' \
     '  function renderTasksDrawer(chat) {' '  function stopTask(chat, item) {' '    return !!chat && [...chat.bgTasks.values()].some((t) => t.status === "running" && t.isServer && !t.url);' '    return !!chat && hostVersion >= 22 && [...chat.bgTasks.values()].some((t) => t.status === "running");' \
     '  function clearFinishedTasks(chat) {' '    else syncTasks(chat);' '  function syncTasksDrawer(chat) {' '  function renderDiffDrawer(chat) {' '    for (const l of String(diffText || "").split("\n")) {' '      if (holder._built) return;' '      else if (!file.diff) holder.appendChild(el("div", "diff-file-binary", "No content changes"));' \
     '      case "gitDiff":' '    if (chat && chat.cwd) post({ type: "gitDiff", id: chat.id, cwd: chat.cwd });'; do one "$line"; done
@@ -711,10 +712,13 @@ sedi 's/^    chat.lastEventTs = Date.now(); \/\/ feeds the sessionLooksStale idl
     botTasksReset(chat);/
   s/|| botIncHeard(msg)) return;$/|| botIncHeard(msg) || botTasksHeard(msg)) return;/' "$PANEL_JS"
 sedi 's/^    const hasChanges = chat.isRepo \&\& chat.diffFiles.length > 0;$/    const hasChanges = (chat.isRepo || !!chat.botRepo) \&\& chat.diffFiles.length > 0;/
-  s/^    els.gitBar.classList.toggle("hidden", !hasChanges \&\& totals.total === 0);$/    els.gitBar.classList.toggle("hidden", !hasChanges \&\& !botTasksShow(chat));/
-  s/^    const showBranch = chat.isRepo \&\& !!chat.branch;$/    const showBranch = !!chat.botRepo || chat.isRepo \&\& !!chat.branch;/
+  s/^    els.gitBar.classList.toggle("hidden", !hasChanges \&\& totals.total === 0);$/    els.gitBar.classList.toggle("hidden", !botBarDraw(chat));/
+  s/^    els.root.classList.toggle("running", on);$/&\
+    botBarTurn();/
+  s/^    if (taskTotals(chat).total === 0) closeTasksDrawer();$/    if (taskTotals(chat).total === 0 \&\& !botPullOf(chat)) closeTasksDrawer();/
+  s/^    if (chat.tasksDrawerOpen \&\& taskTotals(chat).total > 0) {$/    if (chat.tasksDrawerOpen \&\& (taskTotals(chat).total > 0 || botPullOf(chat))) {/
   s/^    if ((hasChanges || totals.total > 0) \&\& chat.isRepo \&\& !chat.branch/    if (!chat.botRepo \&\& (hasChanges || totals.total > 0) \&\& chat.isRepo \&\& !chat.branch/
-  s/^    els.gitBarBranch.textContent = showBranch ? chat.branch : folderLabel(chat.cwd);$/    botBarName(chat, showBranch);/
+  s/^    els.gitBarBranch.textContent = showBranch ? chat.branch : folderLabel(chat.cwd);$/    botBarName(chat);/
   s/^      els.gitStatDel.textContent = `-${chat.diffDeletions}`;$/&\
       botBarStat(chat);/
   s/^  function renderTasksDrawer(chat) {$/& if (els.tasksDrawerBody) return botTasksDraw(chat);/
@@ -736,7 +740,7 @@ sedi '/^      case "gitDiff":$/,/^        break;$/c\
 ' "$PANEL_JS"
 for line in '    if (botTaskEvent(chat, d)) return;' '    botTaskTool(chat, block);' 'label: input.description || (input.command' 'isServer: server && chat.where !== "cloud"' 'entry.url || entry.remote) return false;' 'botPlace(chat, b, true);' \
     'if (botTaskResult(chat, toolUseId, name, text, isError, shellId)) return;' 'function scanBgNotice(chat, text) { if (botTasksHost) return;' 'function scanAgentNotice(chat, text) { if (botTasksHost) return;' '    botTasksPage(chat);' '    botTasksReset(chat);' '|| botTasksHeard(msg)) return;' \
-    'const hasChanges = (chat.isRepo ||' '!hasChanges && !botTasksShow(chat));' 'const showBranch = !!chat.botRepo' 'if (!chat.botRepo && (hasChanges' '    botBarName(chat, showBranch);' '      botBarStat(chat);' 'return botTasksDraw(chat);' 'if (botTaskStop(chat, item)) return;' \
+    'const hasChanges = (chat.isRepo ||' 'els.gitBar.classList.toggle("hidden", !botBarDraw(chat));' '    botBarTurn();' 'total === 0 && !botPullOf(chat)) closeTasksDrawer();' '(taskTotals(chat).total > 0 || botPullOf(chat))) {' 'if (!chat.botRepo && (hasChanges' '    botBarName(chat);' '      botBarStat(chat);' 'return botTasksDraw(chat);' 'if (botTaskStop(chat, item)) return;' \
     '!botTasksHost && [...chat.bgTasks' '!botTasksHost && hostVersion >= 22' '{ botTasksClear(chat);' '{ botTasksSeen(chat);' 'return botDiffsDraw(chat);' '.replace(/\n$/, "").split("\n").filter((l) => l[0] !== "\\")) {' 'if (holder._built || file.brief) return;' 'file.tooBig ? "Too long' '        if (chat) botDiffTold(chat, msg);' '    botDiffAsk(chat);'; do one "$line"; done
 # What an agent asks, what it does and what goes wrong, in plain words (Web/pwa/asks.inc.js): the
 # plan and question cards get buttons and wait alone, tool rows say what a call was about
