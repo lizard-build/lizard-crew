@@ -36,6 +36,8 @@
 .said-now { height: 32px; padding: 0 8px; border: 0; border-radius: 16px; background: none; color: var(--text-primary); font: inherit; font-weight: 500; cursor: pointer; }
 .said-now:hover { background: rgba(255, 255, 255, 0.08); }
 .chat-messages > .said-was.phone-in-user { animation: none; }
+.msg-user.said-grows .bubble { position: relative; isolation: isolate; background: none; }
+.msg-user.said-grows .bubble::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--said-ground); }
 .mic-mark,
 .mic-stop { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 /* The microphone turns into the stop square where it stands. The square springs, as Telegram's. */

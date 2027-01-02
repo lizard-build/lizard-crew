@@ -405,7 +405,7 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     if (Math.abs(is - was) > 2) throw new Error(`the message moved from ${was} to ${is}`);
     await idle();
     if (prompts().at(-1) !== TIDY || prompts().length !== before + 1) throw new Error("the agent was asked " + JSON.stringify(prompts().slice(before)));
-    await waitFor(`!${messages}.querySelector(".dict-page, .said-was") && ${last}.textContent.trim() === ${JSON.stringify(TIDY)}`, 3000);
+    await waitFor(`!${messages}.querySelector(".dict-page, .said-was, .said-grows") && ${last}.textContent.trim() === ${JSON.stringify(TIDY)}`, 3000);
     return `in the chat after ${ms} ms`;
   });
 

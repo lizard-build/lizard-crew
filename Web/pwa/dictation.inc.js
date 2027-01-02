@@ -611,7 +611,7 @@
     const old = [...page.querySelectorAll(".dict-word")].filter((e) => !e.classList.contains("gone"));
     const now = text.match(/\s+|\S+/g) || [], at = botKept(old.map((e) => e.dataset.w), now.filter((w) => w.trim()));
     const from = glide && !BOT_STILL.matches ? old.map((e) => e.getBoundingClientRect()) : null;
-    const base = page.getBoundingClientRect(), stays = new Set(at.values());
+    const stays = new Set(at.values());
     // A word that stays is never taken out of the page: put back, it would come into focus again.
     for (const e of [...page.childNodes]) if (!stays.has(old.indexOf(e))) e.remove();
     let here = page.firstChild, n = 0, fresh = 0;
@@ -639,6 +639,7 @@
       place(mark);
     }
     if (after) place(after);
+    const base = from && page.getBoundingClientRect(); // now: the page may have become narrower
     if (from) old.forEach((el, i) => {
       if (stays.has(i)) {
         const to = el.getBoundingClientRect(), dx = from[i].left - to.left, dy = from[i].top - to.top;
@@ -931,12 +932,20 @@
   function botSaidTurns(row, was, better) {
     row.classList.add("said-was"); // it is not new: it does not rise again
     const md = row.querySelector(".bubble > .md"), drawn = md && [...md.childNodes], page = el("div", "dict-page");
-    const over = () => { if (page.isConnected) md.replaceChildren(...drawn); row.classList.remove("said-was", "phone-in-user"); };
+    const over = () => { if (page.isConnected) md.replaceChildren(...drawn); row.classList.remove("said-was", "said-grows", "phone-in-user"); };
     if (!md || better === was.text) { setTimeout(over, 600); return; }
     md.replaceChildren(page);
     botDrawWords(page, was, { quiet: true });
+    const bubble = md.parentElement, from = bubble.getBoundingClientRect();
     botDrawWords(page, { ...was, text: better }, { glide: true });
     setTimeout(over, 1400);
+    if (BOT_STILL.matches) return;
+    // The bubble goes to its new size as the words go to their places. Only its ground moves, not the text.
+    const to = bubble.getBoundingClientRect();
+    bubble.style.setProperty("--said-ground", getComputedStyle(bubble).backgroundColor);
+    row.classList.add("said-grows");
+    bubble.animate([{ inset: `${from.top - to.top}px ${to.right - from.right}px ${to.bottom - from.bottom}px ${from.left - to.left}px` }, { inset: "0px" }],
+      { duration: 420, easing: "cubic-bezier(0.25, 0.9, 0.3, 1)", pseudoElement: "::before" });
   }
   // iOS stops the page soon after the app leaves the screen: what waits goes as it was said.
   document.addEventListener("visibilitychange", () => { if (document.hidden && document.body.classList.contains("lizard-phone")) for (const now of [...botSaids]) now(); });
