@@ -30,7 +30,8 @@ const file = join(dir, sessionId + ".jsonl");
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const save = (o) => appendFileSync(file, JSON.stringify({ ...o, sessionId, cwd, timestamp: new Date().toISOString() }) + "\n");
 let pendingTool = null, n = 0, streaming = false, stop = false, context = 10;
-note({ start: true, cwd, model, mode, effort: opt("--effort"), resume: opt("--resume"), flag: args.includes("--mcp-config"),
+// asks: the host only asks it something (ask_claude in daemon.rs), no chat.
+note({ start: true, asks: args.includes("--no-session-persistence") || undefined, cwd, model, mode, effort: opt("--effort"), resume: opt("--resume"), flag: args.includes("--mcp-config"),
   config: process.env.CLAUDE_CONFIG_DIR, memory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY !== "1" });
 if (args.includes("--resume") && process.env.FAKE_CLAUDE_LOG && !existsSync(file)) { console.error("No conversation found with session ID: " + sessionId); process.exit(1); }
 
