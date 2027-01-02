@@ -175,4 +175,26 @@ export default async function handoff({ step, evaluate, waitFor, screenshot, sle
       must((await titles()).filter((t) => t === "build the first page").length === 1, await titles());
     } finally { await mac.close(); }
   });
+  await step("a chat begun here goes on with one agent after another, each message once", async () => {
+    const replies = { ChatGPT: () => "Hello!", "Claude Code": (t) => `You said: ${t}. This is a test reply from the fake Claude.`, Gemini: () => "gemini says hello" };
+    // No reload in between: the older conversation is on screen and is not asked for again.
+    for (const agents of [["ChatGPT", "Claude Code", "Gemini", "Claude Code"], ["Claude Code", "ChatGPT"]]) {
+      await evaluate(`document.getElementById("new-chat-btn").click()`);
+      await waitFor(`!${room}?.querySelector(".msg")`);
+      await sleep(500);
+      const all = [];
+      for (const [i, agent] of agents.entries()) {
+        const text = `part ${i + 1}`;
+        if (i) { await pick(agent); all.push("— Continued with " + agent); }
+        await send(text);
+        all.push("> " + text, replies[agent](text));
+        await until((l) => l.at(-1) === all.at(-1), agent + "'s reply");
+        await sleep(600);
+        must((await reads()).join("|") === all.join("|"), await reads());
+      }
+      await reload();
+      await waitFor("window.__botConnected()", 20000);
+      await until((l) => l.join("|") === all.join("|"), "the chat after a reload", 20000);
+    }
+  });
 }

@@ -160,7 +160,9 @@
     const from = chat.botFrom;
     chat.botFrom = null;
     // The page that was still on its way is the older conversation's: it is asked for again, by name.
-    const due = !chat.historyLoaded && !chat.botKept;
+    // A chat begun here never asks for one: its messages are on screen, above the line.
+    const top = chat.messagesEl.querySelector(":scope > .msg");
+    const due = !chat.historyLoaded && !chat.botKept && (!!chat.historyRequest || chat.historyError || !top || top.classList.contains("bot-over"));
     if (chat.historyRequest) { clearTimeout(chat.historyRequest.timer); chat.historyRequest = null; }
     chat.botKept = null;
     if (chat.historyCursor || due) chat.historyCursor = botOverCursor(from, chat.historyCursor);
