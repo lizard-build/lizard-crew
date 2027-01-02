@@ -77,5 +77,77 @@
     clock: line('<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.300l3.3 2"/>'),
   };
 
-  window.BotKit = { SIZES, ORDER, RECOMMENDED, HOURS, FILES_GB, GB_MONTH, DAYS, PRO_CENTS, TRIAL_CENTS, TRIAL_DAYS, MARKS, month, usd, dollars, day, dayStrip, cubes };
+  // A <select> inside .fr-select opens this menu, not the browser's: a button stands in its place,
+  // the select is hidden and keeps the options, the value and the "input" and "change" events.
+  // The menu sits on the page, not in the card: cards cut off what hangs out of them.
+  let shut = () => {};
+  function list(select, label) {
+    const make = (tag, cls, role) => { const e = document.createElement(tag); e.className = cls; if (role) e.setAttribute("role", role); if (tag === "button") e.type = "button"; return e; };
+    const box = select.parentElement, button = make("button", "fr-list"), name = () => { const text = select.selectedOptions[0]?.textContent || ""; button.textContent = text; button.setAttribute("aria-label", label + ": " + text); };
+    button.id = "fr-list-" + label.toLowerCase().replace(/\W+/g, "-");
+    button.setAttribute("aria-haspopup", "listbox");
+    button.setAttribute("aria-expanded", "false");
+    select.hidden = true;
+    select.before(button);
+    select.addEventListener("change", name);
+    name();
+    const open = (byKey) => {
+      shut();
+      const menu = make("div", "fr-menu", "listbox"), items = [...select.options].map((o) => {
+        const item = make("button", "", "option");
+        item.textContent = o.textContent;
+        item.dataset.value = o.value;
+        item.setAttribute("aria-selected", String(o.selected));
+        item.insertAdjacentHTML("beforeend", MARKS.check);
+        item.addEventListener("click", () => {
+          shut(true);
+          if (select.value === o.value) return;
+          select.value = o.value;
+          for (const type of ["input", "change"]) select.dispatchEvent(new Event(type, { bubbles: true }));
+        });
+        return item;
+      });
+      const away = (e) => { if (!box.contains(e.target) && !menu.contains(e.target)) shut(); };
+      menu.setAttribute("aria-label", label);
+      menu.append(...items);
+      menu.addEventListener("keydown", (e) => {
+        const at = items.indexOf(document.activeElement), to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key];
+        if (e.key === "Tab") return shut(true);
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return shut(true); }
+        if (to === undefined) return;
+        e.preventDefault();
+        items[(to + items.length) % items.length].focus();
+      });
+      const place = () => {
+        const r = button.getBoundingClientRect(), h = menu.offsetHeight, up = innerHeight - r.bottom < h + 16 && r.top > h + 16;
+        menu.style.minWidth = Math.max(176, r.width) + "px";
+        menu.style.left = Math.max(8, r.right - menu.offsetWidth) + "px";
+        menu.style.top = (up ? r.top - h - 6 : r.bottom + 6) + "px";
+      };
+      (box.closest(".fr") || document.body).append(menu);
+      place();
+      addEventListener("scroll", place, true);
+      addEventListener("resize", place);
+      button.setAttribute("aria-expanded", "true");
+      document.addEventListener("pointerdown", away, true);
+      shut = (back) => {
+        shut = () => {};
+        document.removeEventListener("pointerdown", away, true);
+        removeEventListener("scroll", place, true);
+        removeEventListener("resize", place);
+        menu.remove();
+        button.setAttribute("aria-expanded", "false");
+        if (back) button.focus({ preventScroll: true });
+      };
+      if (byKey) (items.find((i) => i.getAttribute("aria-selected") === "true") || items[0]).focus({ preventScroll: true });
+    };
+    button.addEventListener("click", (e) => { if (button.getAttribute("aria-expanded") === "true") shut(); else open(e.detail === 0); });
+    box.addEventListener("keydown", (e) => {
+      const on = button.getAttribute("aria-expanded") === "true";
+      if (e.key === "Escape" && on) { e.preventDefault(); e.stopPropagation(); shut(true); }
+      else if (e.target === button && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); open(true); }
+    });
+  }
+
+  window.BotKit = { list, shut: () => shut(), SIZES, ORDER, RECOMMENDED, HOURS, FILES_GB, GB_MONTH, DAYS, PRO_CENTS, TRIAL_CENTS, TRIAL_DAYS, MARKS, month, usd, dollars, day, dayStrip, cubes };
 })();

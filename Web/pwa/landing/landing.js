@@ -79,6 +79,7 @@ $('.lp-sizes').innerHTML = K.ORDER.map(id => `<label><input type="radio" name="l
 stops.innerHTML = [1, 4, 10, 16, 24].map(h => `<button type="button" data-h="${h}" style="--at:${place(h)}">${h} h</button>`).join('');
 const idle = $('.lp-idle select');
 idle.innerHTML = IDLE.map(([m, name]) => `<option value="${m}"${m === month.idle ? ' selected' : ''}>${name}</option>`).join('');
+K.list(idle, 'Falls asleep after');
 
 function drawMonth() {
   const { size, idle: sleep } = month, hours = sleep ? month.hours : 24;

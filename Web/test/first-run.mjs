@@ -130,7 +130,15 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
     const full = await sum();
     await evaluate(`document.querySelector('[name="fr-hours"][value="10"]').click()`);
     if (await sum() !== was || full === was) throw new Error(was + ", " + full);
-    await evaluate(`(() => { const s = document.querySelector('select[data-act="idle"]'); s.value = "60"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    // The list is the page's own menu, over the card and whole on the screen.
+    await press(".fr-sleep .fr-list");
+    const menu = await evaluate(`(() => { const m = document.querySelector(".fr-menu"), r = m.getBoundingClientRect();
+      const hit = (x, y) => m.contains(document.elementFromPoint(x, y));
+      return { whole: hit(r.left + 8, r.top + 8) && hit(r.right - 8, r.bottom - 8), native: [...document.querySelectorAll("#first-run select")].some((s) => s.offsetParent) }; })()`);
+    if (!menu.whole || menu.native) throw new Error("the sleep menu: " + JSON.stringify(menu));
+    await screenshot("sleep-menu");
+    await press('.fr-menu [data-value="60"]');
+    if (await evaluate(`!!document.querySelector(".fr-menu") || !document.activeElement.matches(".fr-list")`)) throw new Error("the menu stayed, or lost the focus");
     await waitFor(`document.querySelector('select[data-act="idle"]').value === "60"`);
     return was + ", " + full + " day and night";
   });
