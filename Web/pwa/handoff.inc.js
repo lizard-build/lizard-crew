@@ -202,14 +202,14 @@
     const info = botOverInfo(content);
     if (info) botOverLine(chat, info.to);
   }
-  // The first message after that line: an edit of it starts the conversation anew, and the new one
-  // needs the block again.
   // Which agent wrote a page that comes in (receiveHistoryPage), and whether its turns are this
   // conversation's to edit.
   function botPageOf(chat, request) {
     const at = !request.initial && chat.historyCursor?.kind === "earlier" ? chat.historyCursor : null;
     return { harness: at ? at.agent : botAgentOf(chat), botEarlier: !!at || !!chat.botFrom?.gone };
   }
+  // The first message after that line: an edit of it starts the conversation anew, and the new one
+  // needs the block again.
   const botOverFirst = (row) => !!botRowBy(row, "previousElementSibling")?.classList.contains("bot-over") || undefined;
   const botOverFirstAt = (chat, turnIndex) => botOverFirst([...chat.messagesEl.children].find((r) => r.dataset?.turnIndex === String(turnIndex)));
 

@@ -825,7 +825,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .phone-sheet .mode-btn,
 .phone-sheet .model-btn,
 .phone-sheet .usage-btn { min-height: 36px; }
-.phone-sheet { max-height: calc(100% - var(--phone-top) - 80px); overflow-y: auto; }
+/* It ends above the message box: a tap there closes it. */
+.phone-sheet { max-height: calc(100% - var(--phone-top) - 152px); overflow-y: auto; }
 /* Never squeezed by the sheet's height: an open menu would run over the row below. The sheet scrolls. */
 .phone-sheet-row { flex-wrap: wrap; flex-shrink: 0; }
 /* A control's menu opens in place, under its row, and pushes the rows below down. */
