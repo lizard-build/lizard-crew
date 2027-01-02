@@ -147,7 +147,7 @@
             ${K.dayStrip(hours)}
             <p class="fr-key"><span><i class="on"></i>Awake ${hours} h</span>${hours < 24 ? `<span><i></i>Asleep ${24 - hours} h, computer not billed</span>` : ""}</p></fieldset>
           <div class="bw-panel fr-sleep">${M.moon}<b>Sleeps when idle</b>
-            <label class="fr-select"><span class="bk-sr">Sleeps when idle</span><select data-act="idle">${IDLE.map(([m, name]) => `<option value="${m}"${m === idle ? " selected" : ""}>${m ? "After " + name : "Never"}</option>`).join("")}</select>${M.down}</label></div>
+            <div class="fr-select"><select data-act="idle">${IDLE.map(([m, name]) => `<option value="${m}"${m === idle ? " selected" : ""}>${m ? "After " + name : "Never"}</option>`).join("")}</select>${M.down}</div></div>
         </div>
         ${bill.html}
       </div>
@@ -277,7 +277,7 @@
       const id = screen(s);
       root.hidden = !id;
       waves(!!id, id !== "loading" && !s.busy);
-      if (!id) { page.replaceChildren(); shown = drawn = ""; return; }
+      if (!id) { K.shut(); page.replaceChildren(); shown = drawn = ""; return; }
       if (id === "first" && ui.task != null && s.setup?.phase === "connected") {
         const text = ui.task >= 0 ? TASKS[ui.task][2] : "";
         ui.task = null;
@@ -292,7 +292,9 @@
       const typed = new Map([...root.querySelectorAll("input[id]")].map((i) => [i.id, i.value]));
       const focus = document.activeElement && root.contains(document.activeElement) ? focusKey(document.activeElement) : null;
       const top = root.scrollTop;
+      K.shut();
       page.innerHTML = drawn = html;
+      for (const list of page.querySelectorAll(".fr-select select")) K.list(list, "Sleeps when idle");
       for (const [k, v] of typed) { const i = document.getElementById(k); if (i) i.value = v; }
       if (id !== shown) {
         root.scrollTop = 0;
