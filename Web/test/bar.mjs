@@ -10,8 +10,8 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
   const messages = `document.querySelector(".chat-messages:not(.hidden)")`;
   const cards = `[...document.querySelectorAll("#tasks-drawer-body .task-card")].map((c) => c.querySelector(".task-card-title").textContent + ": " + c.querySelector(".task-card-status").textContent)`;
   const card = (title) => `[...document.querySelectorAll("#tasks-drawer-body .task-card")].find((c) => c.querySelector(".task-card-title").textContent === ${JSON.stringify(title)})`;
-  const count = `document.querySelector("#git-tasks .task-seg-n, .task-seg-n")?.textContent || "0"`;
-  const label = `[...document.querySelectorAll("#git-status-bar .git-branch-name, .bot-bar-place, #git-bar-branch")].map((e) => e.innerText.trim()).filter(Boolean).join(" ")`;
+  // How many work in the background, by what the line says.
+  const count = `(() => { const bar = document.getElementById("git-status-bar"), n = /^(\\d+) tasks running$|, (\\d+) tasks? running$/.exec(bar.querySelector(".bot-bar-say")?.title.replace(/, [^,]*$/, (m) => / running$/.test(m) ? m : "") || ""); return bar.classList.contains("hidden") ? "0" : n ? n[1] || n[2] : bar.querySelector('.bot-bar-mark[data-kind="run"]') ? "1" : "0"; })()`;
   const idle = `!document.getElementById("send-btn").classList.contains("busy")`;
   const git = (dir, ...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const click = async (expr) => {
@@ -29,7 +29,7 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
     if (reply) await waitFor(`${messages}?.innerText.includes(${JSON.stringify(reply)}) && ${idle}`, 20000);
   };
   const drawer = async (open) => {
-    if (await evaluate(`document.getElementById("tasks-drawer").classList.contains("hidden")`) === open) await click(`document.getElementById("git-tasks-chip") || document.querySelector(".tasks-chip")`);
+    if (await evaluate(`document.getElementById("tasks-drawer").classList.contains("hidden")`) === open) await click(`document.querySelector(".bot-bar-say")`);
     await waitFor(`document.getElementById("tasks-drawer").classList.contains("hidden") === ${!open}`, 3000);
   };
   // What ended is folded away while something runs.
@@ -40,14 +40,15 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
   const words = (title) => evaluate(`${card(title)}.innerText.replace(/\\s+/g, " ").trim()`);
   const until = (expr, ms, what) => waitFor(expr, ms).catch(async () => { throw new Error(what + ": " + JSON.stringify(await evaluate(cards)) + ", the count says " + await evaluate(count)); });
 
-  // On a phone: only the two buttons, on the right, each with room for a thumb; Diffs says whose
-  // the changes are, and a finger beside the buttons moves the chat.
+  // On a phone the line is as wide as the composer and floats over it, without the changed lines:
+  // a finger over it moves the chat, one on it presses it, and the field under it is free.
   const phoneBar = async () => {
-    const r = await evaluate(`(() => { const bar = document.getElementById("git-status-bar"), box = document.querySelector(".composer-box").getBoundingClientRect(), b = document.getElementById("git-status-badge").getBoundingClientRect(), t = document.getElementById("git-tasks-chip").getBoundingClientRect();
-      const hit = (x, y) => document.elementFromPoint(x, y); return { text: bar.innerText.trim(), of: document.querySelector("#git-diff-drawer-head .git-diff-drawer-title").dataset.of || "",
-        right: box.right - t.right, over: box.top - b.bottom, apart: t.left - b.right, high: hit(b.x + b.width / 2, b.top - 4)?.id, beside: !!hit(box.left + 30, b.top + 17)?.closest(".chat-messages"), field: hit(box.left + box.width / 2, box.top + 20)?.id }; })()`);
-    if (/site/.test(r.text) || r.of !== "site · fix/header" || r.right < 0 || r.right > 12 || r.over < 4 || r.apart < 4 || r.high !== "git-status-badge" || !r.beside || r.field !== "composer-input") throw new Error(JSON.stringify(r));
-    return r.text.replace(/\s+/g, " ") + ", in Diffs: " + r.of;
+    const r = await evaluate(`(() => { const bar = document.getElementById("git-status-bar"), a = bar.getBoundingClientRect(), box = document.querySelector(".composer-box").getBoundingClientRect();
+      const hit = (x, y) => document.elementFromPoint(x, y); return { text: bar.innerText.replace(/\\s+/g, " ").trim(), of: document.querySelector("#git-diff-drawer-head .git-diff-drawer-title").dataset.of || "",
+        left: a.left - box.left, right: box.right - a.right, over: box.top - a.bottom, high: a.height, press: !!hit(a.left + 60, a.top + 4)?.closest(".bot-bar-say"), more: !!hit(a.right - 8, a.top + 4)?.closest(".bot-bar-more"),
+        beside: !!hit(a.left + 60, a.top - 6)?.closest(".chat-messages"), field: hit(box.left + box.width / 2, box.top + 20)?.id }; })()`);
+    if (r.text !== "site fix/header" || r.of !== "site · fix/header" || Math.abs(r.left) > 1 || Math.abs(r.right) > 1 || r.over < 4 || r.high < 40 || !r.press || !r.more || !r.beside || r.field !== "composer-input") throw new Error(JSON.stringify(r));
+    return r.text + ", in Diffs: " + r.of;
   };
 
   // A repository beside the chat's folder, which has none: how chats in /workspace are.
@@ -209,15 +210,16 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
     await waitFor(idle, 10000);
     await drawer(false);
     await send("work in site", "Changed two files there.");
-    await waitFor(`!!document.querySelector(".git-stat-add")?.getClientRects().length`, 5000).catch(async () => { throw new Error("no changes shown: " + await evaluate(`document.getElementById("git-status-bar").innerText`)); });
-    const seen = await evaluate(`document.getElementById("git-status-bar")?.innerText.replace(/\\s+/g, " ").trim() || document.querySelector(".git-stat-add").parentElement.parentElement.innerText.replace(/\\s+/g, " ")`);
+    await waitFor(`document.querySelector(".bot-bar-title").textContent === "site"`, 5000).catch(async () => { throw new Error("no changes shown: " + await evaluate(`document.getElementById("git-status-bar").innerText`)); });
+    const seen = await evaluate(`document.getElementById("git-status-bar").innerText.replace(/\\s+/g, " ").trim()`);
     await screenshot("the-repository");
     if (!desk) return phoneBar();
-    if (!/site/.test(seen) || !/fix\/header/.test(seen)) throw new Error(seen);
+    if (!/^site fix\/header \+\d+ ?-\d+$/.test(seen)) throw new Error(seen);
     return seen;
   });
   await step("bar: Diffs keeps its place when a turn ends", async () => {
-    await click(`document.querySelector(".git-stat-add")`);
+    if (desk) await click(`document.getElementById("git-status-badge")`);
+    else { await drawer(true); await screenshot("changes-row"); await click(`document.querySelector(".bot-pull-diff")`); }
     const body = `document.getElementById("git-diff-drawer-body")`;
     await waitFor(`${body}.scrollHeight > ${body}.clientHeight + 300`, 5000);
     await screenshot("diffs");
@@ -230,22 +232,28 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
     return "still at " + top;
   });
   await step("bar: Clear empties the list, and a reload does not bring it back", async () => {
-    const chip = `!!document.getElementById("git-tasks").getClientRects().length`;
+    const line = `document.querySelector(".bot-bar-title")?.textContent === "site" && !document.getElementById("git-status-bar").classList.contains("hidden")`;
     await waitFor(idle, 10000);
     await reload();
-    await waitFor(chip, 10000).catch(() => { throw new Error("the list is gone after a reload"); });
+    await waitFor(line, 10000).catch(() => { throw new Error("the line is gone after a reload"); });
+    await waitFor(`!document.querySelector("#git-status-bar .git-stat-add").textContent.startsWith("+0")`, 5000);
+    await sleep(600);
     await drawer(true);
     await until(`${cards}.length >= 5`, 3000, "after the reload");
     await waitFor(`${card("Run the checks")}.innerText.includes("FAIL the header is cut")`, 4000).catch(async () => { throw new Error("what it printed is lost: " + await words("Run the checks")); });
     await screenshot("all-ended");
     await click(`document.querySelector("#tasks-drawer-body .finished-clear")`);
-    await waitFor(`!(${chip})`, 3000);
+    await waitFor(`document.getElementById("tasks-drawer").classList.contains("hidden")`, 3000);
     await reload();
-    await waitFor(`!!document.querySelector(".git-stat-add")?.getClientRects().length`, 10000);
+    await waitFor(line, 10000);
     await sleep(1500);
-    if (await evaluate(chip)) throw new Error("it came back");
+    // With nothing in the background the line opens the changes.
+    await click(`document.querySelector(".bot-bar-say")`);
+    if (!await evaluate(`document.getElementById("tasks-drawer").classList.contains("hidden") && !document.getElementById("git-diff-drawer").classList.contains("hidden")`)) throw new Error("the tasks came back");
+    await click(`document.querySelector(".bot-bar-say")`);
+    await waitFor(`document.getElementById("git-diff-drawer").classList.contains("hidden")`, 3000);
   });
-  if (!desk) await step("bar: a chat at its end stays there when the buttons come", async () => {
+  if (!desk) await step("bar: a chat at its end stays there when the line comes", async () => {
     const bar = `document.getElementById("git-status-bar")`, gap = `Math.round(document.querySelector(".composer").getBoundingClientRect().top - [...${messages}.querySelectorAll(".msg")].pop().getBoundingClientRect().bottom)`;
     // Just loaded: the changes came after the chat did.
     const short = await evaluate(`${messages}.scrollHeight - ${messages}.clientHeight - ${messages}.scrollTop`);
@@ -266,6 +274,6 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
     await evaluate(`${bar}.classList.remove("hidden")`);
     await sleep(300);
     if (Math.abs(await evaluate(`${messages}.scrollTop`) - at) > 1) throw new Error("it moved someone who reads further up");
-    return after + " px over the buttons";
+    return after + " px over the line";
   });
 }

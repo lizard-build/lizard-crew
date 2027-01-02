@@ -8,9 +8,10 @@
 //   "long command"       a foreground command its timeout moves to the background; it ends 5 s later
 //   "watch the site"     a real process in the background: it prints, works and listens on a port
 //   "work in <folder>"   goes to that folder and changes a.txt there
+//   "open a pull request"  commits what is there; gh says it is #7 of acme/site (Web/test/bin/gh)
 //   "replay <file>"      sends a recorded stream, line by line
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -143,6 +144,13 @@ export function fakeTasks({ out, save, reply, init, file, sessionId, model, busy
         const lines = readFileSync(tape[1], "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.type !== "control_response" && l.type !== "control_request");
         const next = () => { const l = lines.shift(); if (!l) return; out({ ...l, session_id: sessionId }); if (l.message && !l.parent_tool_use_id) save({ type: l.type, uuid: randomUUID(), message: l.message }); setTimeout(next, 15); };
         next();
+        return true;
+      }
+      if (/^open a pull request$/i.test(text.trim())) {
+        const tool = use("Bash", { command: "git commit -qam change && git push -q && gh pr create --fill", description: "Open the pull request" });
+        execFileSync("git", ["-C", cwd(), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "change"]);
+        answer(tool, "https://github.com/acme/site/pull/7");
+        reply("The pull request is open.");
         return true;
       }
       const go = /\bwork in (\S+)/i.exec(text);

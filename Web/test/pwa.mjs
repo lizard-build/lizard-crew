@@ -37,6 +37,8 @@
 //           a phone with --width 390
 //   bar     the line over the composer (bar.mjs): the branch, the changes, agents and commands in
 //           the background; a phone with --width 390
+//   pull    the same line from the first change to the release (pull.mjs): what it says of the pull
+//           request and its checks, its button, the panel; a phone with --width 390
 //   dictation  the microphone beside the send button (dictation.mjs); a phone with --width 390
 //   drop    the connection to the host drops: in the middle of a turn, with a prompt lost on the
 //           way, and with a prompt the host got before its ack came back
@@ -548,7 +550,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "dictation", "own", "ownmodal", "usage", "settings", "asks", "sections", "bots"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "pull", "dictation", "own", "ownmodal", "usage", "settings", "asks", "sections", "bots"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -922,6 +924,11 @@ const scenarios = {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
     await step("opens on the chat", async () => { await waitFor(opened, 20000); });
     await (await import("./bar.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, work, desk: DESK, reload });
+  },
+  async pull() {
+    const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
+    await step("opens on the chat", async () => { await waitFor(opened, 20000); });
+    await (await import("./pull.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, work, home, desk: DESK, reload });
   },
   async dictation() {
     await step("opens on the chat", async () => { await waitFor(opened, 20000); await waitFor(`window.__botSupports("tidy")`, 20000); });
@@ -2297,12 +2304,12 @@ const scenarios = {
       await evaluate(`document.querySelector("textarea").focus()`);
       await type("start the dev server");
       await key("Enter");
-      await waitFor(`document.body.innerText.includes("The server runs on its own now") && !!document.getElementById("git-tasks-chip").getClientRects().length`, 20000);
+      await waitFor(`document.body.innerText.includes("The server runs on its own now") && !!document.querySelector(".bot-bar-say")?.getClientRects().length`, 20000);
       const said = [];
       for (const width of [W, 1000]) {
         await cdp("Emulation.setDeviceMetricsOverride", { width, height: H, deviceScaleFactor: 1, mobile: false });
         await sleep(400);
-        await evaluate(`document.getElementById("git-tasks-chip").click()`);
+        await evaluate(`document.querySelector(".bot-bar-say").click()`);
         await sleep(600);
         const [d, bar, box] = [await place("#tasks-drawer"), await place("#git-status-bar"), await place(".composer-box")];
         if (width === W) await screenshot("desk-tasks");
@@ -2568,10 +2575,10 @@ const scenarios = {
       await evaluate(`(() => { const i = document.getElementById("composer-input"); i.focus(); })()`);
       await type("start the dev server");
       await tap(`document.getElementById("send-btn")`);
-      await waitFor(`document.body.innerText.includes("The server runs on its own now") && !!document.getElementById("git-tasks-chip").getClientRects().length`, 20000);
+      await waitFor(`document.body.innerText.includes("The server runs on its own now") && !!document.querySelector(".bot-bar-say")?.getClientRects().length`, 20000);
       await evaluate(`document.activeElement?.blur()`);
       await sleep(600);
-      await evaluate(`document.getElementById("git-tasks-chip").click()`);
+      await evaluate(`document.querySelector(".bot-bar-say").click()`);
       await sleep(700);
       const [d, head, stop, more, bar] = [await place("#tasks-drawer"), await place("#tasks-drawer-head"), await place(".task-card-stop"), await place(".phone-more"), await place("#git-status-bar")];
       await screenshot("tasks");

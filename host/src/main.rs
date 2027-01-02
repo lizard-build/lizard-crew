@@ -29,6 +29,7 @@ mod tidy;
 mod mcp;
 mod own_models;
 mod pi;
+mod pulls;
 mod push;
 mod search;
 mod transcript;
