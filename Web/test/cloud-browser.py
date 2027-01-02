@@ -8,6 +8,7 @@ import base64, hashlib, json, os, re, shutil, signal, socket, struct, subprocess
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from site import getuserbase  # pip may have put Playwright in the home folder, and the server gets another one
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(ROOT, "host/src/cloud_browser.py")
@@ -111,7 +112,7 @@ class Crew:
     def __init__(self, api, mcp=None, **env):
         self.dir = tempfile.mkdtemp(dir=T); self.port = mcp or port(); os.makedirs(self.dir + "/home/.lizard")
         json.dump({"api": f"http://127.0.0.1:{api}", "projectId": "p1"}, open(self.dir + "/config.json", "w")); json.dump({"credentials": {"accessToken": "box-key"}}, open(self.dir + "/home/.lizard/config.json", "w"))
-        self.env = {**os.environ, "HOME": self.dir + "/home", "LIZARD_BOT_STATE": self.dir, "LIZARD_CAMOUFOX_TOKEN": "tok", "LIZARD_HOST_PID": str(os.getpid()), "LIZARD_CAMOUFOX_DIR": "/nowhere", **env}
+        self.env = {**os.environ, "HOME": self.dir + "/home", "PYTHONUSERBASE": getuserbase(), "LIZARD_BOT_STATE": self.dir, "LIZARD_CAMOUFOX_TOKEN": "tok", "LIZARD_HOST_PID": str(os.getpid()), "LIZARD_CAMOUFOX_DIR": "/nowhere", **env}
         self.p = subprocess.Popen([sys.executable, SCRIPT, "--port", str(self.port)], env=self.env, stderr=open(self.dir + "/log", "w")); procs.append(self.p)
         until(lambda: self.post({"jsonrpc": "2.0", "id": 1, "method": "ping"})[0] == 200, "the server")
     def post(self, msg, session=None, token="tok"):
