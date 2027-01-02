@@ -81,6 +81,16 @@ export function fakeAsks({ out, save, reply, sessionId, model, cwd, setMode }) {
     }
     // A file cut in half: the API refuses it, the CLI takes it out and goes on.
     if (/\bbroken picture\b/.test(text)) told({ ...said([{ type: "text", text: "API Error: an image in the conversation could not be processed and was removed. Re-read the file with a different approach if you still need it." }]), model: "<synthetic>" }, { error: "invalid_request" });
+    // "plan out 90": the plan is used up, for so many seconds.
+    const spent = /\bplan out (\d+)\b/.exec(text);
+    if (spent) {
+      n++;
+      const words = "You've hit your limit · resets 3pm (UTC)";
+      out({ type: "rate_limit_event", session_id: sessionId, rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + Number(spent[1]) } });
+      told({ ...said([{ type: "text", text: words }]), model: "<synthetic>" }, { error: "rate_limit" });
+      out({ type: "result", subtype: "success", is_error: true, duration_ms: 420, num_turns: 1, result: words, session_id: sessionId, usage: { input_tokens: 10, output_tokens: 12 } });
+      return true;
+    }
     if (!/\bapi error\b/.test(text)) return false;
     n++;
     const words = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}';

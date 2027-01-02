@@ -25,6 +25,7 @@
   function botPaintPastDots() {
     for (const row of els.chatMenuList?.children || []) if (row.botPast) paintTabDot(row, row.botPast);
     botRegroup();
+    botStopPaint(chats.get(activeId));
   }
   globalThis.__botPaintDots = () => { if (mounted) updateTabDots(); };
   // Reading a chat here reads its result under every id the host knows it by.

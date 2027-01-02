@@ -23,6 +23,7 @@
     if (line?.snoozed > Date.now()) return "snoozed"; // its work goes on out of sight
     if (dot === "run" || !globalThis.__botStates?.live && saved?.is("run", c)) return "run";
     if (line?.done) return "done";
+    if (line?.limit?.at) return "rest"; // it goes on by itself
     if (line?.back || dot === "unseen" && botHostState(c)?.failed) return "wait";
     // The one being read stays where it was pressed.
     return c.id === activeId && inboxWaited.has(c.id) ? "wait" : "rest";
@@ -39,7 +40,7 @@
     if (inboxView && !groups.parts[inboxView].length) { inboxView = ""; return botListed(rows, found); }
     return groups.list;
   }
-  const botInboxStamp = (rows) => rows.map((r) => { const c = r.chat || r.item; return c.id + botGroupOf(c)[0] + (inboxLine(c)?.snoozed || ""); }).join();
+  const botInboxStamp = (rows) => rows.map((r) => { const c = r.chat || r.item; return c.id + botGroupOf(c)[0] + (inboxLine(c)?.snoozed || "") + (inboxLine(c)?.limit?.at || ""); }).join();
   // updateTabDots' hook (dots.inc.js): a chat that began or ended something changes its group.
   function botRegroup() {
     if (!mounted || !els.chatMenuList || !chatMenuIsOpen() || inboxStamp === botInboxStamp(chatMenuEntries())) return;
@@ -143,12 +144,16 @@
     }
     row.append(signs);
   }
-  // When a snoozed chat comes back, in the list of the snoozed ones.
+  // When a snoozed chat comes back, in the list of the snoozed ones, and when one that waits for
+  // its plan goes on.
   function botRowUntil(row, c) {
-    const until = inboxLine(c)?.snoozed;
-    if (until > Date.now()) row.querySelector(".chat-menu-row-title")?.after(el("span", "bot-row-until", botSnoozeEnd(until)));
+    const line = inboxLine(c), until = line?.snoozed > Date.now() ? line.snoozed : line?.limit?.at;
+    if (!until) return;
+    const time = el("span", "bot-row-until", botSnoozeEnd(until));
+    if (until !== line.snoozed) { time.title = "Continues " + botStopWhen(until); time.prepend(el("span", "bot-row-clock")); time.firstChild.innerHTML = inboxIcon("snooze"); }
+    row.querySelector(".chat-menu-row-title")?.after(time);
   }
-  const botRowStamp = (c) => { const line = inboxLine(c); return [botCanMark(c), line?.done, line?.snoozed]; };
+  const botRowStamp = (c) => { const line = inboxLine(c); return [botCanMark(c), line?.done, line?.snoozed, line?.limit?.at]; };
   // Opened, so its return is no news any more. Each app hears it.
   window.addEventListener("rk-chat-view", () => {
     const c = chats.get(window.RKChat?.getVisibleChatId?.());

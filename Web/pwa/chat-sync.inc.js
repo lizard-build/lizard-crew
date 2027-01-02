@@ -457,7 +457,7 @@
     if (save && naming.input.value !== naming.was) renameChatMenuEntry({ open: true, chat: naming.chat }, naming.input.value);
     renderTabs();
   }
-  globalThis.__botApplyChatBook = () => botInPlace(botApplyChatBook);
+  globalThis.__botApplyChatBook = () => { botInPlace(botApplyChatBook); botStopPaint(chats.get(activeId)); };
   function botApplyChatBook() {
     const book = globalThis.__botChatBook;
     if (!book || !mounted) return;

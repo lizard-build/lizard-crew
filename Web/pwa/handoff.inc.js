@@ -23,14 +23,14 @@
 
   const botOverMay = (chat) => !!chat && botOverHost() && chat.where === "cloud" && !chat.incognito && !chat.sessionObserver && !botIsBot(chat.id)
     && !chat.empty && !chatHasEmptyView(chat) && !!chat.sessionId;
+  const botOverOthers = (chat) => botMenuHarnesses().filter((h) => h.id !== botFace(chat) && (h.id === "pi" ? botSideModels("pi").length : harnessReady[h.id]));
   // The model menu's last part: the other agents, in a chat that has messages (an empty one has the
   // agent button). Those that are not set up yet are in Settings.
   function botOverMenu(chat) {
     els.modelMenu.classList.toggle("bot-over-menu", botOverMay(chat));
     if (!botOverMay(chat)) return;
     const rows = el("div", "bot-over-pick");
-    const others = botMenuHarnesses().filter((h) => h.id !== botFace(chat) && (h.id === "pi" ? botSideModels("pi").length : harnessReady[h.id]));
-    for (const other of others) {
+    for (const other of botOverOthers(chat)) {
       const row = el("button", "branch-item"), mark = el("span", "branch-item-ic");
       row.type = "button";
       mark.innerHTML = HARNESS_ICON(other.id, 15);

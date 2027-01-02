@@ -34,6 +34,7 @@
 //   sections  the rail, Kanban, Files as a page, and Bots beside Chats (sections.mjs); a phone with
 //             --width 390
 //   list    the chat list's groups, Done and Snooze (list.mjs); a phone with --width 390
+//   later   a chat that stopped at its plan's limit (later.mjs); a phone with --width 390
 //   limits  the gauge over Settings and its panel (limits.mjs); a phone with --width 390 (also at
 //           the end of sections)
 //   bots    a bot from its window to its routines, memory, skills, groups and past (bots-page.mjs);
@@ -226,9 +227,10 @@ if (LIVE) {
   mkdirSync(join(home, ".config"), { recursive: true });
   writeFileSync(join(home, ".config/modal.toml"), readFileSync(join(process.env.HOME, ".config/modal.toml")), { mode: 0o600 });
 }
-if (scenario === "handoff") agentEnv.FAKE_CODEX_LOG = join(state, "codex.log");
-if (["harness", "firstrun", "newchat", "handoff"].includes(scenario)) {
-  Object.assign(agentEnv, { XAI_API_KEY: ["newchat", "handoff"].includes(scenario) ? "test-grok" : "", GEMINI_API_KEY: scenario === "firstrun" ? "" : "test-gemini" });
+if (scenario === "later") agentEnv.LIZARD_BOT_LATER_MS = "0";
+if (["handoff", "later"].includes(scenario)) agentEnv.FAKE_CODEX_LOG = join(state, "codex.log");
+if (["harness", "firstrun", "newchat", "handoff", "later"].includes(scenario)) {
+  Object.assign(agentEnv, { XAI_API_KEY: ["newchat", "handoff", "later"].includes(scenario) ? "test-grok" : "", GEMINI_API_KEY: scenario === "firstrun" ? "" : "test-gemini" });
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   for (const agent of ["grok", "gemini"]) writeFileSync(join(home, ".local/bin", agent),
     '#!/bin/sh\nexec node "' + join(ROOT, "Web/test/fake-acp.mjs") + '" ' + agent + ' "$@"\n', { mode: 0o755 });
@@ -557,7 +559,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "pull", "dictation", "own", "ownmodal", "usage", "settings", "asks", "sections", "list", "handoff", "limits", "bots"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "pull", "dictation", "own", "ownmodal", "usage", "settings", "asks", "sections", "list", "handoff", "later", "limits", "bots"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -936,6 +938,14 @@ const scenarios = {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
     await step("opens on the chat", async () => { await waitFor(opened, 20000); });
     await (await import("./handoff.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk: DESK, reload, opened, state, macPanel });
+  },
+  async later() {
+    const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
+    await step("opens on the chat", async () => { await waitFor(opened, 20000); });
+    const site = await evaluate("location.href");
+    const restart = async () => { const gone = new Promise((done) => host.once("exit", done)); host.kill(); await gone; host = await startHost(); };
+    restart.open = async () => { await cdp("Page.navigate", { url: site }); await sleep(1000); await waitFor(opened, 20000); };
+    await (await import("./later.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, desk: DESK, reload, state, restart });
   },
   async bots() {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
