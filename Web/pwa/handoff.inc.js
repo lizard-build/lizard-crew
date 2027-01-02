@@ -221,11 +221,14 @@
   function botOverElsewhere(chat, msg) {
     const info = botOverInfo(msg.text);
     if (!info) { if (botOverWaits(chat)) { botOverBack(chat); if (chat.id === activeId) syncComposer(); } return; }
-    // The list was first (botOverListed): the chat is the new conversation's already.
-    if (msg.turnIndex || chat.sessionId !== info.sessionId) return;
+    // The list was first (botOverListed): the chat is the new conversation's already. ChatGPT opens
+    // its conversation before the message goes out, so its id can be here first: without its agent.
+    const heard = chat.sessionId !== info.sessionId ? chat.sessionId : null;
+    if (msg.turnIndex || heard && (!msg.agent || msg.agent === chat.harness)) return;
     chat.botFrom = { agent: info.agent, sessionId: info.sessionId, cwd: info.cwd, name: info.name, gone: true, sent: true };
     botTakeAgent(chat, msg.agent);
     botTurnOver(chat);
+    if (heard) botOverDone(chat);
   }
   function botTakeAgent(chat, agent, spec) {
     if (!agent || agent === chat.harness) return;
