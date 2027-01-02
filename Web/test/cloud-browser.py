@@ -65,13 +65,14 @@ class Site(Quiet):
         if self.path == "/callback?code=7": return self.send(302, Location="/me", Set_Cookie="session=s1; HttpOnly; Path=/")
         if self.path == "/me": return self.send(200, "<h1>Signed in: " + str(self.headers.get("Cookie")) + "</h1>", "text/html")
         if self.path == "/link": return self.send(200, f"<a href=http://localhost:{self.server.server_port}/ target=_blank>Open it</a>", "text/html")
+        if self.path == "/captcha": return self.send(200, "<html data-lizard-captcha=solving><p>A widget</p><script>setTimeout(() => document.documentElement.dataset.lizardCaptcha = 'solved', 3000)</script>", "text/html")
         if self.path == "/api": return self.send(200, "api answered", "text/plain", Access_Control_Allow_Origin="*")
         self.send(200, PAGE, "text/html")
 
 
 # ---- Lizard's API ----
 class Api(Quiet):
-    rows, seen, open_, profiles, n = {}, [], True, [], 0
+    rows, seen, open_, pauses, profiles, n = {}, [], True, True, [], 0
     def handle_any(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)); body = json.loads(raw) if raw else None
         path, _, q = self.path.partition("?"); cls = type(self); cls.seen.append((self.command, self.path, body))
@@ -92,11 +93,20 @@ class Api(Quiet):
         if m[3] == "proxy" and self.command == "PATCH": row["country"] = body.get("country") or row["country"]; return self.send(200, view(row))
         if m[3] == "proxy": return self.send(200, {"mode": "lizard" if row["country"] else "direct", "exitIp": "203.0.113.7"})
         if m[3] == "downloads": return self.send(200, b"x" * 3_000_000, "application/octet-stream") if m[4] else self.send(200, {"files": [{"name": "report 1.pdf", "size": 3_000_000}]})
+        if m[3] == "pause":
+            if not cls.pauses: return self.send(403, {"code": "BROWSER_PAUSE_UNAVAILABLE", "error": "Pausing browsers is not available on this account yet"})
+            row["status"] = "paused"; return self.send(200, view(row))
+        if m[3] == "resume": reopen(row); row["status"] = "running"; return self.send(200, view(row))
         if m[3] == "timeout": row["expiresAt"] = iso(time.time() + body["timeoutMs"] / 1000); return self.send(200, {"ok": True})
         self.send(200, view(row))
     do_GET = do_POST = do_PATCH = do_DELETE = handle_any
 iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
 view = lambda r: {k: v for k, v in r.items() if k != "proc"}
+def reopen(row):
+    """What Chrome does after a pause: the same addresses in new tabs."""
+    def chrome(method, path):
+        c = HTTPConnection(row["cdpUrl"].split("/")[2]); c.request(method, path); return c.getresponse().read()
+    for t in [t for t in json.loads(chrome("GET", "/json/list")) if t["type"] == "page"]: chrome("PUT", "/json/new?" + t["url"]); chrome("GET", "/json/close/" + t["id"])
 def launch(cls, body):
     cls.n += 1; i = f"br-{cls.n}"; own = tempfile.mkdtemp(prefix="chrome-", dir=T)
     c = subprocess.Popen([CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0", f"--user-data-dir={own}",
@@ -171,6 +181,17 @@ def test_chats_side_by_side():
     # The browser ends by itself: the next call has a new one. A new host takes over one that runs.
     api.rows["br-1"]["status"] = "stopped"; api.rows["br-1"]["proc"].kill(); time.sleep(0.5); has(x("navigate", url=u), "Hello"); assert api.n == 2
     crew.p.kill(); has(Crew(a).chat()("browser"), "br-2"); assert api.n == 2
+
+def test_a_chat_keeps_its_tab():
+    api, a, site = servers(); crew = Crew(a); x, y = crew.chat(), crew.chat(); u = f"http://public.test:{site}/"; tabs = lambda c: re.findall(r"^[* ] \[\d+\].*$", c("tabs"), re.M)
+    x("navigate", url=u); y("navigate", url=u + "me"); x("evaluate", script="window.kept = 'kept'"); n = len(tabs(x))
+    # A pause that is refused changes nothing.
+    api.pauses = False; has(x("browser", action="pause"), "ERROR", "not available on this account"); has(x("evaluate", script="window.kept"), "kept")
+    # After a pause each chat has its own page again, and no tab more.
+    api.pauses = True; has(x("browser", action="pause"), "paused"); has(y("snapshot"), "ERROR", "is paused"); has(y("browser", action="resume", id="br-1"), "running")
+    has(y("snapshot"), f"URL: {u}me", "Signed in"); has(x("snapshot"), f"URL: {u}\n", "Hello"); assert len(tabs(x)) == n and api.n == 1, tabs(x)
+    # The agent hears that a CAPTCHA is being solved, and can wait for it.
+    has(x("navigate", url=u + "captcha"), "CAPTCHA: Lizard is solving it"); has(x("wait", captcha=True), "CAPTCHA: solved"); assert "CAPTCHA" not in x("navigate", url=u)
 
 def test_idle_and_lifetime():
     api, a, site = servers(); crew = Crew(a, LIZARD_BROWSER_TEND_S="0.3"); json.dump({"idleMinutes": 0.04, "size": "small", "country": "de"}, open(crew.dir + "/browser.json", "w")); c = crew.chat()

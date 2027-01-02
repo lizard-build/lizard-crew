@@ -30,6 +30,7 @@ import sys
 import threading
 import time
 import uuid
+import weakref
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
@@ -286,6 +287,9 @@ def spawn(coro):
 
 # ---- the browsers ------------------------------------------------------------------------------------
 
+targets = weakref.WeakKeyDictionary()  # page -> Chrome's own id of the tab, the same in every connection
+
+
 class Remote:
     """A Lizard Browser. `row` is what Lizard last said about it."""
     kind = "lizard"
@@ -327,6 +331,7 @@ class Remote:
     async def _watch(self, page, opened):
         try:
             cdp, frames, ctx = await page.context.new_cdp_session(page), {}, page.context
+            targets[page] = (await cdp.send("Target.getTargetInfo"))["targetInfo"]["targetId"]
 
             def seen(f):
                 frames[f["id"]] = f.get("url", "")
@@ -357,20 +362,29 @@ class Remote:
         page = await ctx.new_page()
         await self.watch(page)
         if local:
-            # Replaces the page's WebSocket, which a site could notice: only where it is needed.
-            self.local.add(page)
-            page.on("close", lambda *_: self.local.discard(page))
-            sockets = []
-
-            def left(frame=None):
-                # Playwright does not say that a page took its sockets along when it was left.
-                if frame is None or frame == page.main_frame:
-                    while sockets:
-                        sockets.pop().close()
-            page.on("framenavigated", left)
-            page.on("close", lambda *_: left())
-            await page.route_web_socket(LOCAL, lambda ws: serve_local_ws(ws, sockets))
+            await self.make_local(page)
         return page
+
+    def find(self, old, taken):
+        """A chat's tab after a new connection, where every page is a new object. Chrome's id names it, or
+        its address: after a pause Chrome opens its tabs again under other ids."""
+        pages = [p for p in self.ctx.pages if p not in taken]
+        return next((p for p in pages if targets.get(p) == targets.get(old, "")), None) or next((p for p in pages if p.url == old.url), None)
+
+    async def make_local(self, page):
+        # Replaces the page's WebSocket, which a site could notice: only where it is needed.
+        self.local.add(page)
+        page.on("close", lambda *_: self.local.discard(page))
+        sockets = []
+
+        def left(frame=None):
+            # Playwright does not say that a page took its sockets along when it was left.
+            if frame is None or frame == page.main_frame:
+                while sockets:
+                    sockets.pop().close()
+        page.on("framenavigated", left)
+        page.on("close", lambda *_: left())
+        await page.route_web_socket(LOCAL, lambda ws: serve_local_ws(ws, sockets))
 
 
 class Camoufox:
@@ -609,6 +623,21 @@ def about(row, links=False):
     return out
 
 
+# What Lizard's solver in the browser says about a page, on its <html>.
+CAPTCHA = {
+    "solving": "CAPTCHA: Lizard is solving it, for up to 3 minutes. Stay on this page: wait {captcha: true}\n",
+    "solved": "CAPTCHA: solved, go on\n",
+    "failed": "CAPTCHA: not solved. Another IP may help (proxy rotate), or the user solves it in the live view (browser info)\n",
+}
+
+
+async def captcha(page):
+    try:
+        return await asyncio.wait_for(page.evaluate("document.documentElement.dataset.lizardCaptcha || ''"), 3)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 class Chat:
     """One MCP session: its browser and its tabs."""
 
@@ -636,7 +665,11 @@ class Chat:
     async def tab(self, url=None):
         """The current tab, or the one `url` belongs in: this sandbox's pages have tabs of their own."""
         b = await self.browser()
-        if self.page is not None and (self.page.is_closed() or self.page.context is not b.ctx):
+        if self.page is not None and self.page.context is not b.ctx:
+            self.page = b.find(self.page, {c.page for c in chats.values() if c is not self}) if b.kind == "lizard" else None
+            if self.page is not None and LOCAL.match(self.page.url):
+                await b.make_local(self.page)
+        if self.page is not None and self.page.is_closed():
             self.page = None
         local = bool(url and b.kind == "lizard" and LOCAL.match(url))
         if self.page is None or (url and (self.page in b.local) != local):
@@ -661,7 +694,8 @@ class Chat:
             pass
         pages = p.context.pages
         titles = await safe_title(pages)
-        out = f"URL: {p.url}\nTitle: {titles[pages.index(p)] if p in pages else ''}\nTabs:\n" + "\n".join(
+        solver = CAPTCHA.get(await captcha(p), "") if self.b.kind == "lizard" else ""
+        out = f"URL: {p.url}\nTitle: {titles[pages.index(p)] if p in pages else ''}\n{solver}Tabs:\n" + "\n".join(
             f"{'*' if t == p else ' '} [{i}] {titles[i]} — {t.url}" for i, t in enumerate(pages))
         if snapshot:
             try:
@@ -729,6 +763,11 @@ class Chat:
     async def wait(self, a):
         if a.get("text"):
             await (await self.tab()).get_by_text(a["text"]).first.wait_for(timeout=int(min(float(a.get("seconds", 15)), 120) * 1000))
+        elif a.get("captcha"):
+            # The solver starts a few seconds after the page, and the page may load again in between.
+            start = time.monotonic()
+            while (t := time.monotonic() - start) < 150 and (s := await captcha(await self.tab())) not in ("solved", "failed") and (s or t < 10):
+                await asyncio.sleep(1)
         else:
             await asyncio.sleep(min(float(a.get("seconds", 2)), 30))
         return await self.state()
@@ -812,8 +851,9 @@ class Chat:
                 self.b = self.page = None
             return text(f"{b.id} stopped; its profile is saved.")
         if action in ("pause", "resume"):
-            await b.leave()
             b.row = await api("POST", f"/api/browsers/{quote(b.id)}/{action}", {}, timeout=170)
+            if action == "pause":
+                await b.leave()
             b.used = time.monotonic()
             return text(about(b.row, links=True))
         b.row = await api("GET", f"/api/browsers/{quote(b.id)}")
@@ -915,7 +955,7 @@ PAGE_TOOLS = [
     tool("scroll", "Scroll the page by dy pixels (negative: up).", {"dy": N}),
     tool("back", "Go back in the tab's history."),
     tool("forward", "Go forward in the tab's history."),
-    tool("wait", "Wait for text to appear (at most 120 seconds), or a number of seconds (at most 30).", {"text": S, "seconds": N}),
+    tool("wait", "Wait for text to appear (at most 120 seconds), a number of seconds (at most 30), or with captcha until the browser has solved the page's CAPTCHA (at most 150 seconds).", {"text": S, "seconds": N, "captcha": B}),
     tool("screenshot", "A PNG of the current tab (full_page for the whole page).", {"full_page": B}, read=True),
     tool("evaluate", "Run JavaScript in the page and return its JSON result, e.g. \"document.title\" or \"() => [...document.links].map(a => a.href)\".", {"script": S}, ["script"]),
     tool("tabs", "List, open (url optional), select or close tabs by index. Other chats' tabs are in the list too: leave them alone.",
