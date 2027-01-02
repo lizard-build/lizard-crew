@@ -15,33 +15,34 @@
     const pick = (t) => `[...document.querySelectorAll("#model-menu .bot-over-pick button")].find((b) => b.textContent === ${JSON.stringify(t)})`;
     try {
       await waitFor(opened, 480000); await sleep(1500);
-      await send("build the first page", "You said: build the first page");
-      await screenshot("first");
-      // The sheet with the models and the other agents.
-      await tap(el(".phone-more")); await tap(el("#model-btn"));
-      await waitFor(`document.querySelectorAll("#model-menu .bot-over-pick button").length >= 2`, 40000).catch(async () => console.log("SIM menu", JSON.stringify(await evaluate(`document.getElementById("model-menu").innerText`)), JSON.stringify(await evaluate(`[window.__botConnected(), window.__botSupports("handoff")]`)), hostLog.slice(-1500)));
-      await sleep(600); await screenshot("sheet");
-      const box = await evaluate(`(() => { const s = ${el(".phone-sheet")}.getBoundingClientRect(), c = ${el(".composer-box")}.getBoundingClientRect(); return { sheet: [Math.round(s.top), Math.round(s.bottom)], composer: [Math.round(c.top), Math.round(c.bottom)], kb: document.documentElement.style.getPropertyValue("--kb"), h: innerHeight }; })()`);
-      check(box.sheet[1] <= box.composer[0], "the sheet ends above the message box", box); console.log("SIM box", JSON.stringify(box));
-      const lap = await evaluate(`(() => { const last = [...document.querySelectorAll("#model-menu .bot-over-pick button")].at(-1), next = last.closest(".phone-sheet-row").nextElementSibling; return [last.getBoundingClientRect().bottom, next.getBoundingClientRect().top]; })()`);
-      check(lap[1] + 1 >= lap[0], "the next row starts below the last agent", lap);
-      if (!(await spot(pick("ChatGPT"))).free) { await act({ op: "drag", x: 200, y: 500, x2: 200, y2: 260, v: 400, hold: 0.1 }); await sleep(900); await screenshot("sheet-scrolled"); }
-      await tap(pick("ChatGPT")); await sleep(300);
-      if (!(await evaluate(`${el(".phone-sheet")}.hidden`))) await tap(el(".phone-more"));
-      check(await evaluate(`${el("#composer-input")}.placeholder`) === "Continue with ChatGPT", "the field names who is next", await evaluate(`${el("#composer-input")}.placeholder`));
-      await screenshot("picked");
-      await send("now the footer", "Hello!"); await sleep(800); await screenshot("continued");
-      const said = await reads();
-      check(JSON.stringify(said) === JSON.stringify(["> build the first page", "You said: build the first page. This is a test reply from the fake Claude.", "— Continued with ChatGPT", "> now the footer", "Hello!"]), "each message is there once", said);
-      // The list: Snooze and Done with a long press.
-      await tap(el("#menu-btn")); await sleep(700); await screenshot("list"); console.log("SIM list", JSON.stringify(await list()));
-      await tap(row("build the first page"), "press"); await sleep(300); await screenshot("row-menu");
-      await tap(item("Snooze")); await screenshot("snooze");
-      const times = await evaluate(`[...document.querySelectorAll(".phone-row-menu-item")].map((b) => b.querySelector("span").textContent)`); check(times.length >= 3, "Snooze offers times", times);
-      await tap(item(times[0])); await sleep(700); await screenshot("snoozed");
-      const l1 = await list(); check(l1.some((x) => /^= .*Snoozed 1/.test(x)), "the chat waits under its own line", l1);
-      await tap(row("Old chat from the Mac"), "press"); await sleep(300); await tap(item("Done")); await sleep(700); await screenshot("done");
-      const l2 = await list(); check(l2.some((x) => /^= .*Done 1/.test(x)), "Done takes a chat out of the list", l2);
+      // A chat at its plan's limit: the card, and its time in the list.
+      await tap(el("#composer-input")); await act({ op: "type", text: "plan out 5400" }); await sleep(300); await tap(el("#send-btn"));
+      const stop = (t) => `[...${room}.querySelectorAll(".bot-stop button")].find((b) => b.textContent.startsWith(${JSON.stringify(t)}))`, says = () => evaluate(`${room}.querySelector(".bot-stop")?.innerText.replace(/\\s+/g, " ")`);
+      await waitFor(`${stop("Continue at")}?.getClientRects().length > 0`, 30000); await sleep(900); await screenshot("limit"); console.log("SIM card", await says());
+      check(await evaluate(`!!${stop("Continue with ChatGPT")}`), "the other agent is offered", await says());
+      await tap(stop("Continue at")); await sleep(500); await screenshot("limit-continues"); check(/^Continues at/.test(await says()), "it goes on by itself then", await says());
+      await tap(el("#menu-btn")); await sleep(700); await screenshot("limit-list");
+      check(await evaluate(`/\\d:\\d\\d/.test(document.querySelector(".bot-row-until")?.textContent || "")`), "the list says when", await evaluate(`document.querySelector(".chat-menu-list").innerText`));
+      await tap(row("plan out 5400")); await sleep(900); await tap(stop("Cancel")); await sleep(500); check(await evaluate(`!!${stop("Continue at")}`), "Cancel takes it back", await says());
+      // A pull request with a failed check: the switch in its panel.
+      const { execFileSync: run } = await import("node:child_process"), site = join(work, "site"), git = (...a) => run("git", ["-C", site, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a]);
+      mkdirSync(site, { recursive: true }); for (const [f, t] of [["a.txt", "one\ntwo\n"], ["b.txt", "x\n"]]) writeFileSync(join(site, f), t);
+      git("init", "-q", "-b", "main"); git("add", "."); git("commit", "-qm", "one"); git("remote", "add", "origin", "https://github.com/acme/site.git"); git("update-ref", "refs/remotes/origin/main", "main"); git("checkout", "-qb", "fix/header");
+      const ago = (min) => new Date(Date.now() - min * 60000).toISOString().replace(/\.\d+/, ""), job = (name, how) => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion: how, startedAt: ago(20), completedAt: ago(2), detailsUrl: "https://github.com/acme/site/runs/" + name });
+      const pr = { number: 7, title: "Cut the header to one line", url: "https://github.com/acme/site/pull/7", state: "OPEN", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: null, updatedAt: ago(10), mergedAt: null, closedAt: null, baseRefName: "main", headRefName: "fix/header", headRefOid: "0".repeat(40), additions: 64, deletions: 17,
+        commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [job("build", "SUCCESS"), job("web", "FAILURE")] } } } }] }, mergeCommit: null };
+      writeFileSync(join(home, "gh.json"), JSON.stringify({ usual: { pullRequests: { nodes: [] }, ref: null }, repository: { viewerPermission: "ADMIN", defaultBranchRef: { name: "main" }, releases: { nodes: [] }, pullRequests: { nodes: [pr] }, pullRequest: pr } }));
+      await tap(el("#new-chat-btn")).catch(() => {}); await sleep(900);
+      await send("work in site", "Changed two files there.");
+      await waitFor(`document.querySelector(".bot-bar-title")?.textContent === "web failed"`, 30000); await screenshot("bar");
+      await tap(el(".bot-bar-say")); await sleep(900); await screenshot("panel-off");
+      const sw = `document.querySelector("#tasks-drawer-body .bot-pull-watch")`, on = () => evaluate(`${sw}?.getAttribute("aria-checked")`);
+      const fit = await evaluate(`(() => { const n = ${sw}.querySelector(".bot-pull-name"), r = ${sw}.getBoundingClientRect(); return [n.scrollWidth - n.clientWidth, Math.round(r.height), Math.round(r.right), innerWidth]; })()`); check(fit[0] <= 0 && fit[1] >= 44 && fit[2] <= fit[3], "the switch fits and is big enough", fit);
+      await tap(sw); await sleep(400); check(await on() === "true", "a tap turns it on", await on()); await screenshot("panel-on");
+      await waitFor(`${room}.innerText.includes("Pull request #7: web failed")`, 60000); await sleep(1500); await screenshot("went-on");
+      check(!await evaluate(`/Lizard Crew watches/.test(${room}.innerText)`), "the rest of the prompt is out of sight", await reads());
+      if (await evaluate(`!document.getElementById("tasks-drawer").classList.contains("hidden")`)) { await tap(el(".bot-bar-say")); await sleep(600); }
+      await tap(el("#menu-btn")); await sleep(700); await screenshot("list"); check(await evaluate(`!!document.querySelector(".bot-row-watch")?.getClientRects().length`), "an eye in the list", await list());
     } catch (e) { check(false, e.message); await screenshot("stopped"); }
     const errors = await evaluate("window.__errors").catch((e) => [e.message]); check(!errors.length, "no errors on the page", errors);
     console.log(bad ? `SIM ${bad} bad, ${good} good` : `SIM all ${good} good`);

@@ -66,7 +66,8 @@ rep("const scenarios = {","const scenarios = {\n"+open(sys.argv[2]).read())
 i=s.index("  writeFileSync(join(OUT, \"dom.html\")"); 
 s=s.replace("  await fetch(`http://127.0.0.1:${CHROME}/json/close/${target.id}`).catch(() => {});\n  host.kill();","  await act({ op: \"quit\" }).catch(() => {});\n  host.kill();")
 if "bots" in sys.argv[2:]: s=s.replace('scenario === "bots" ? join','["bots","sim"].includes(scenario) ? join') # patch.py <root> bots: the stand-in agents of the bots
-s=s.replace('if (scenario === "handoff")','if (["handoff","sim"].includes(scenario))').replace('"newchat", "handoff"]','"newchat", "handoff", "sim"]')
+assert s.count('"handoff", "later"]')>=2
+s=s.replace('"handoff", "later"]','"handoff", "later", "sim"]')
 s=s.replace('const signedIn = !["signin"','const signedIn = !["never"')
 open(root+'/Web/test/sim.mjs','w').write(s)
 # the app: a UI test target that makes the touches; local http allowed
