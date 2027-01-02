@@ -6,6 +6,7 @@
   const INBOX_SIGN = {
     done: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     snooze: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.2V12l3.1 1.9"/>',
+    watch: '<path d="M2.6 12S6 5.6 12 5.6 21.4 12 21.4 12 18 18.4 12 18.4 2.6 12 2.6 12Z"/><circle cx="12" cy="12" r="2.7"/>',
     back: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   };
   const inboxIcon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${INBOX_SIGN[name]}</svg>`;
@@ -23,6 +24,7 @@
     if (line?.snoozed > Date.now()) return "snoozed"; // its work goes on out of sight
     if (dot === "run" || !globalThis.__botStates?.live && saved?.is("run", c)) return "run";
     if (line?.done) return "done";
+    if (line?.limit?.at) return "rest"; // it goes on by itself
     if (line?.back || dot === "unseen" && botHostState(c)?.failed) return "wait";
     // The one being read stays where it was pressed.
     return c.id === activeId && inboxWaited.has(c.id) ? "wait" : "rest";
@@ -39,7 +41,7 @@
     if (inboxView && !groups.parts[inboxView].length) { inboxView = ""; return botListed(rows, found); }
     return groups.list;
   }
-  const botInboxStamp = (rows) => rows.map((r) => { const c = r.chat || r.item; return c.id + botGroupOf(c)[0] + (inboxLine(c)?.snoozed || ""); }).join();
+  const botInboxStamp = (rows) => rows.map((r) => { const c = r.chat || r.item; return c.id + botGroupOf(c)[0] + (inboxLine(c)?.snoozed || "") + (inboxLine(c)?.limit?.at || "") + (inboxLine(c)?.watch?.number || ""); }).join();
   // updateTabDots' hook (dots.inc.js): a chat that began or ended something changes its group.
   function botRegroup() {
     if (!mounted || !els.chatMenuList || !chatMenuIsOpen() || inboxStamp === botInboxStamp(chatMenuEntries())) return;
@@ -143,12 +145,23 @@
     }
     row.append(signs);
   }
-  // When a snoozed chat comes back, in the list of the snoozed ones.
+  // When a snoozed chat comes back, in the list of the snoozed ones, and when one that waits for
+  // its plan goes on. An eye: it looks after its pull request.
   function botRowUntil(row, c) {
-    const until = inboxLine(c)?.snoozed;
-    if (until > Date.now()) row.querySelector(".chat-menu-row-title")?.after(el("span", "bot-row-until", botSnoozeEnd(until)));
+    const line = inboxLine(c), until = line?.snoozed > Date.now() ? line.snoozed : line?.limit?.at;
+    if (!until) {
+      if (!line?.watch) return;
+      const eye = el("span", "bot-row-until bot-row-watch");
+      eye.title = "Looks after #" + line.watch.number;
+      eye.innerHTML = inboxIcon("watch");
+      row.querySelector(".chat-menu-row-title")?.after(eye);
+      return;
+    }
+    const plan = until !== line.snoozed, time = el("span", "bot-row-until", plan ? botLimitsReset(line.limit.until / 1000) : botSnoozeEnd(until));
+    if (plan) { time.title = "Continues " + botStopWhen(line.limit.until); time.prepend(el("span", "bot-row-clock")); time.firstChild.innerHTML = inboxIcon("snooze"); }
+    row.querySelector(".chat-menu-row-title")?.after(time);
   }
-  const botRowStamp = (c) => { const line = inboxLine(c); return [botCanMark(c), line?.done, line?.snoozed]; };
+  const botRowStamp = (c) => { const line = inboxLine(c); return [botCanMark(c), line?.done, line?.snoozed, line?.limit?.at, line?.watch?.number]; };
   // Opened, so its return is no news any more. Each app hears it.
   window.addEventListener("rk-chat-view", () => {
     const c = chats.get(window.RKChat?.getVisibleChatId?.());

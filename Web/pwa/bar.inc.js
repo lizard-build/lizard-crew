@@ -281,6 +281,8 @@
       botText(pull.side, p.state === "merged" ? (botUnfinished(botAfter(p)).length ? "Merged, building " + p.base : p.release ? "Released in " + p.release.name : "Merged") : { draft: "Draft", closed: "Closed" }[p.state] || "Open");
       botPullLink(pull.node, p.url);
       want.push(pull.node);
+      const watch = botWatchRow(chat, p);
+      if (watch) want.push(watch);
       // Many that passed would push the rest out of sight.
       const passed = all.filter((c) => c.state === "ok"), shown = all.length > 8 ? all.filter((c) => c.state !== "ok").concat(passed.slice(0, Math.max(0, 8 - (all.length - passed.length)))) : all;
       for (const name of checks.keys()) if (!shown.some((c) => c.name === name)) checks.delete(name);

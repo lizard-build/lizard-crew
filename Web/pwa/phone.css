@@ -630,6 +630,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .bot-check.bad .bot-pull-side { color: var(--other-red); }
 .bot-check .bot-bar-mark circle { stroke: rgba(255, 255, 255, 0.16); }
 .bot-check .bot-bar-mark .far { stroke: #fbbf24; }
+.bot-pull-watch svg { display: block; width: 15px; height: 15px; }
+.bot-pull-watch .settings-switch { pointer-events: none; }
 .bot-pull-more { padding: 4px 10px 6px 40px; color: var(--text-secondary); font-size: var(--fs-small); line-height: 18px; }
 .bot-pull-side :is(.git-stat-add, .git-stat-del) { font: 600 12px/18px var(--font-mono); }
 .lizard-desk :is(.bot-pull-diff, .bot-pull.only-diff) { display: none; }

@@ -14,6 +14,7 @@
 //! copy each.
 
 use crate::util::{read_json, write_private};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -46,6 +47,53 @@ impl Mark {
     }
 }
 
+/// A chat whose agent has nothing left of its plan: its last turn ended on that. It goes with the
+/// chat's next turn.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stop {
+    pub agent: String,
+    /// The limit's name as Claude gives it (`five_hour`, `seven_day_opus`), when it said one.
+    pub window: Option<String>,
+    /// When it is over, when anyone knows.
+    pub until: Option<u64>,
+    /// The chat goes on by itself then (limit_stop.rs), as `start` says.
+    pub at: Option<u64>,
+    pub start: Value,
+    /// How many times in a row it went on by itself and met the limit again.
+    pub tries: u8,
+}
+
+/// The pull request a chat looks after (pull_watch.rs), and what of it the chat was told.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Watch {
+    pub repo: String,
+    pub number: u64,
+    pub since: u64,
+    /// The first look is done: what comes now is new.
+    pub first: bool,
+    /// The commits whose failed checks, whose conflicts and whose passed checks were told.
+    pub red: String,
+    pub clash: String,
+    pub green: String,
+    /// The newest comment that was told.
+    pub seen_at: u64,
+    /// When the chat's last turn ended, and when the user last wrote in it.
+    pub turn_at: u64,
+    pub asked_at: u64,
+    pub news_at: u64,
+    /// When the host looks next, and when the computer wakes for it.
+    pub next: u64,
+    pub due: u64,
+    /// Looks without news, prompts in a row, looks without an answer.
+    pub calm: u8,
+    pub turns: u8,
+    pub misses: u8,
+    /// What opens the chat again.
+    pub start: Value,
+}
+
 pub struct Book {
     path: PathBuf,
     /// By session id: { agent, sessionId, cwd, title, updatedAt }.
@@ -56,6 +104,10 @@ pub struct Book {
     removed: HashMap<String, u64>,
     /// The marks the user put on chats, by session id.
     marks: HashMap<String, Mark>,
+    /// Chats that stopped at their plan's limit, by session id.
+    stops: HashMap<String, Stop>,
+    /// Chats that look after a pull request, by session id.
+    watches: HashMap<String, Watch>,
     /// Conversations a chat left for a new one, old session id to new (Book::replace).
     moved: HashMap<String, (String, u64)>,
     /// The conversation each of these goes on from, with another agent (Book::take_over):
@@ -90,13 +142,15 @@ impl Book {
             .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), (v.get(0)?.as_str()?.to_owned(), v.get(1)?.as_u64()?)))).collect())
             .unwrap_or_default();
         let from = saved.get("from").and_then(Value::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
-        Book { path, chats: HashMap::new(), names, removed, marks, moved, from, own: HashSet::new(), loaded: false, changed: HashSet::new() }
+        let stops = saved.get("stops").cloned().and_then(|s| serde_json::from_value(s).ok()).unwrap_or_default();
+        let watches = saved.get("watches").cloned().and_then(|s| serde_json::from_value(s).ok()).unwrap_or_default();
+        Book { path, chats: HashMap::new(), names, removed, marks, stops, watches, moved, from, own: HashSet::new(), loaded: false, changed: HashSet::new() }
     }
 
     fn save(&self) {
         let moved: HashMap<&String, Value> = self.moved.iter().map(|(k, (to, at))| (k, json!([to, at]))).collect();
         let marks: HashMap<&String, Value> = self.marks.iter().map(|(k, m)| (k, json!(m.parts()))).collect();
-        let body = json!({ "names": self.names, "removed": self.removed, "marks": marks, "moved": moved, "from": self.from });
+        let body = json!({ "names": self.names, "removed": self.removed, "marks": marks, "stops": self.stops, "watches": self.watches, "moved": moved, "from": self.from });
         let _ = write_private(&self.path, body.to_string().as_bytes());
     }
 
@@ -189,15 +243,61 @@ impl Book {
         if matches!(self.marks.get(sid), Some(Mark::Snoozed(_))) { self.set_mark(sid, None); }
     }
 
+    /// The chat's last turn ended at the plan's limit, or (None) that is over.
+    pub fn set_stop(&mut self, sid: &str, stop: Option<Stop>) {
+        if sid.is_empty() || self.stops.get(sid) == stop.as_ref() { return; }
+        match stop {
+            Some(s) => { self.stops.insert(sid.to_owned(), s); }
+            None => { self.stops.remove(sid); }
+        }
+        self.save();
+        self.changed.insert(sid.to_owned());
+    }
+
+    pub fn stop(&self, sid: &str) -> Option<&Stop> {
+        self.stops.get(sid)
+    }
+    pub fn stops(&self) -> impl Iterator<Item = (&String, &Stop)> {
+        self.stops.iter().filter(|(sid, _)| !self.chats.get(*sid).is_some_and(|c| self.is_removed(sid, u(c, "updatedAt"))))
+    }
+
+    /// The chat looks after this pull request, or (None) no longer.
+    pub fn set_watch(&mut self, sid: &str, watch: Option<Watch>) {
+        if sid.is_empty() || self.watches.get(sid) == watch.as_ref() { return; }
+        let told = |w: Option<&Watch>| w.map(|w| (w.repo.clone(), w.number));
+        if told(self.watches.get(sid)) != told(watch.as_ref()) { self.changed.insert(sid.to_owned()); }
+        match watch {
+            Some(w) => { self.watches.insert(sid.to_owned(), w); }
+            None => { self.watches.remove(sid); }
+        }
+        self.save();
+    }
+    pub fn watch(&self, sid: &str) -> Option<&Watch> {
+        self.watches.get(sid)
+    }
+    pub fn watches(&self) -> impl Iterator<Item = (&String, &Watch)> {
+        self.watches.iter().filter(|(sid, _)| !self.chats.get(*sid).is_some_and(|c| self.is_removed(sid, u(c, "updatedAt"))))
+    }
+
+    /// When the next snooze ends.
+    pub fn next_back(&self) -> Option<u64> {
+        self.marks.values().filter_map(|m| match m { Mark::Snoozed(until) => Some(*until), _ => None }).min()
+    }
+
     /// Ends the snoozes whose time has come, and returns those chats: session id and title.
     pub fn wake(&mut self, now: u64) -> Vec<(String, String)> {
         let due: Vec<String> = self.marks.iter().filter(|(_, m)| matches!(m, Mark::Snoozed(until) if *until <= now)).map(|(k, _)| k.clone()).collect();
         due.into_iter().filter_map(|sid| {
             self.set_mark(&sid, Some(Mark::Back(now)));
-            let chat = self.chats.get(&sid).filter(|c| !self.is_removed(&sid, u(c, "updatedAt")))?;
-            let title = self.names.get(&sid).cloned().unwrap_or_else(|| chat["title"].as_str().unwrap_or("").to_owned());
+            self.chats.get(&sid).filter(|c| !self.is_removed(&sid, u(c, "updatedAt")))?;
+            let title = self.title(&sid);
             Some((sid, title))
         }).collect()
+    }
+
+    /// What the list calls a chat; empty when it has no name.
+    pub fn title(&self, sid: &str) -> String {
+        self.names.get(sid).cloned().unwrap_or_else(|| self.chats.get(sid).and_then(|c| c["title"].as_str()).unwrap_or("").to_owned())
     }
 
     /// A chat left conversation `old` for `new` (an edit of its first prompt starts a new one,
@@ -221,6 +321,12 @@ impl Book {
         }
         if let Some(mark) = self.marks.remove(old) {
             self.marks.entry(new.to_owned()).or_insert(mark);
+        }
+        if let Some(stop) = self.stops.remove(old) {
+            self.stops.entry(new.to_owned()).or_insert(stop);
+        }
+        if let Some(watch) = self.watches.remove(old) {
+            self.watches.entry(new.to_owned()).or_insert(watch);
         }
         if let Some(from) = self.from.remove(old) {
             self.from.entry(new.to_owned()).or_insert(from);
@@ -247,6 +353,8 @@ impl Book {
             .or_else(|| self.chats.get(&old).and_then(|c| c["title"].as_str()).filter(|t| !t.is_empty()).map(str::to_owned));
         if let Some(t) = title { from["title"] = json!(t); }
         from["at"] = json!(crate::util::now_ms());
+        // The limit was the old agent's.
+        self.stops.remove(&old);
         // What `old` went on from stays its own.
         let before = self.from.remove(&old);
         self.replace(&old, new);
@@ -278,6 +386,8 @@ impl Book {
         let sid = sid.to_owned();
         self.removed.insert(sid.clone(), now);
         self.marks.remove(&sid);
+        self.stops.remove(&sid);
+        self.watches.remove(&sid);
         if self.removed.len() > REMOVED_MAX {
             let mut by_age: Vec<(String, u64)> = self.removed.iter().map(|(k, v)| (k.clone(), *v)).collect();
             by_age.sort_by_key(|(_, at)| *at);
@@ -312,6 +422,12 @@ impl Book {
         if let Some(mark) = self.marks.get(sid) {
             let (name, at) = mark.parts();
             e[name] = json!(at);
+        }
+        if let Some(s) = self.stops.get(sid) {
+            e["limit"] = json!({ "agent": s.agent, "window": s.window, "until": s.until, "at": s.at });
+        }
+        if let Some(w) = self.watches.get(sid) {
+            e["watch"] = json!({ "repo": w.repo, "number": w.number });
         }
         e
     }
@@ -463,6 +579,47 @@ mod tests {
         b.take_over("e", "codex", json!({ "agent": "grok", "sessionId": "d", "cwd": "/workspace", "ask": "first words" }));
         let f = b.frame(&HashMap::new());
         assert_eq!((sids(&f), &f["chats"][0]["agent"], &f["chats"][0]["title"]), (vec!["e".to_owned()], &json!("codex"), &json!("first words")));
+    }
+
+    #[test]
+    fn a_stop_at_the_limit_is_the_agents_own() {
+        let mut b = book("stops");
+        b.load(vec![chat("a", "one", 100), chat("b", "two", 200)]);
+        let stop = |at| Stop { agent: "claude".into(), window: Some("five_hour".into()), until: Some(900), at, ..Default::default() };
+        b.set_stop("a", Some(stop(Some(930))));
+        b.set_stop("b", Some(stop(None)));
+        let _ = b.take_changes(&HashMap::new());
+        b.set_stop("b", Some(stop(None)));
+        assert!(b.take_changes(&HashMap::new()).is_none());
+        // Across a restart, in the chat's line, and with the chat to its new conversation.
+        let mut b = Book::open(b.path.clone());
+        b.load(vec![chat("a", "one", 100), chat("b", "two", 200)]);
+        b.replace("a", "c");
+        assert_eq!(b.take_changes(&HashMap::new()).unwrap()["chats"].as_array().unwrap().iter().find(|c| c["sessionId"] == "c").unwrap()["limit"],
+            json!({ "agent": "claude", "window": "five_hour", "until": 900, "at": 930 }));
+        // Another agent is not held by it, and a removed chat does not go on.
+        b.take_over("d", "codex", json!({ "agent": "claude", "sessionId": "b", "cwd": "/workspace", "ask": "two" }));
+        assert!(b.stop("d").is_none() && b.stop("b").is_none());
+        b.remove("c", 1000);
+        assert_eq!(b.stops().count(), 0);
+    }
+
+    #[test]
+    fn a_watch_stays_with_the_chat_whatever_its_agent() {
+        let mut b = book("watches");
+        b.load(vec![chat("a", "one", 100)]);
+        let w = Watch { repo: "o/n".into(), number: 7, ..Default::default() };
+        b.set_watch("a", Some(w.clone()));
+        assert_eq!(b.take_changes(&HashMap::new()).unwrap()["chats"][0]["watch"], json!({ "repo": "o/n", "number": 7 }));
+        // What the host keeps for itself is no news for the apps.
+        b.set_watch("a", Some(Watch { next: 5, turns: 1, ..w }));
+        assert!(b.take_changes(&HashMap::new()).is_none());
+        let mut b = Book::open(b.path.clone());
+        b.load(vec![chat("a", "one", 100)]);
+        b.take_over("d", "codex", json!({ "agent": "claude", "sessionId": "a", "cwd": "/workspace", "ask": "one" }));
+        assert!(b.watch("a").is_none() && b.watch("d").is_some_and(|w| w.turns == 1));
+        b.remove("d", 1000);
+        assert_eq!(b.watches().count(), 0);
     }
 
     #[test]

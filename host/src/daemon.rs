@@ -38,6 +38,10 @@ mod bots_hub;
 use bots_hub::{BotEv, Bots};
 #[path = "inbox.rs"]
 mod inbox;
+#[path = "limit_stop.rs"]
+mod limit_stop;
+#[path = "pull_watch.rs"]
+mod pull_watch;
 
 /// The protocol this host speaks; the app shows a banner below 47 (the Mac tools).
 pub const PROTOCOL: u64 = 100;
@@ -110,6 +114,10 @@ enum Ev {
     Bots(BotEv),
     /// A chat's conversation was read for the agent that takes over (inbox.rs).
     Handed(Box<inbox::Handed>),
+    /// A chat's limit is over (limit_stop.rs).
+    Later,
+    /// GitHub answered about a chat's pull request (pull_watch.rs).
+    Watched(Box<pull_watch::Seen>),
     Tick,
 }
 
@@ -239,7 +247,7 @@ const ALONE_MS: u64 = 2 * 60_000;
 /// How long a pause may take.
 const PAUSE_MS: u64 = 120_000;
 /// What an app sends only because its user did something (Client::sleeps).
-const USER_FRAMES: &[&str] = &["clientActive", "prompt", "chatMark", "interrupt", "restartSession", "chatWake", "bashExec", "permissionResult", "authLogin", "authCode", "acpKey", "rewind"];
+const USER_FRAMES: &[&str] = &["clientActive", "prompt", "chatMark", "chatLater", "chatWatch", "interrupt", "restartSession", "chatWake", "bashExec", "permissionResult", "authLogin", "authCode", "acpKey", "rewind"];
 
 impl Session {
     fn new(id: &str, agent: &str, cwd: String, spec: Spec, session_id: Option<String>) -> Session {
@@ -381,6 +389,9 @@ struct Hub {
     /// A ChatGPT chat may have changed since tell_states last looked.
     codex_moved: bool,
     inbox: inbox::Inbox,
+    /// Chats that stop at their plan's limit.
+    stops: limit_stop::Stops,
+    watches: pull_watch::Watches,
     next_ctrl: u64,
     auth: Option<Auth>,
     auth_buf: String,
@@ -574,6 +585,8 @@ pub async fn serve(opts: Options) -> Result<()> {
         told: HashMap::new(),
         codex_moved: false,
         inbox: Default::default(),
+        stops: Default::default(),
+        watches: Default::default(),
         next_ctrl: 1,
         auth: None,
         auth_buf: String::new(),
@@ -727,7 +740,9 @@ impl Hub {
                 }
                 Ev::Claude { id, gen, line } => {
                     if str_of(&line, "type") == Some("rate_limit_event") { self.hear_limits("claude", limits::of_reply(&line)); }
-                    self.claude_line(&self.owner(gen, id), gen, line);
+                    let id = self.owner(gen, id);
+                    if str_of(&line, "type") == Some("rate_limit_event") { self.claude_limit(&id, &line); }
+                    self.claude_line(&id, gen, line);
                 }
                 Ev::Stderr { id, gen, text } => {
                     let id = self.owner(gen, id);
@@ -778,8 +793,9 @@ impl Hub {
                             let quiet = note.is_none();
                             if let Some(note) = note { self.notify(note); }
                             let sid = self.codex_router.tabs().find(|(_, c)| **c == id).map(|(sid, _)| sid.clone());
-                            self.keep_result(&id, at, sid);
+                            self.keep_result(&id, at, sid.clone());
                             if quiet { self.read_here(&id, at); }
+                            self.limit_stop(&id, "codex", sid, frame.get("data").unwrap_or(&Value::Null));
                         }
                     }
                     match str_of(&frame, "type") {
@@ -813,6 +829,8 @@ impl Hub {
                 }
                 Ev::Bots(ev) => self.bot_event(ev),
                 Ev::Handed(h) => self.handed(*h),
+                Ev::Later => self.tick_later(),
+                Ev::Watched(seen) => self.watched(*seen),
                 // The next new chat starts on it, and it may know new models. The others hold no
                 // spare and say their models when the menu opens.
                 Ev::AgentCame(agent) => if agent == "claude" {
@@ -1041,7 +1059,7 @@ impl Hub {
             if self.told.get(id) != Some(s) {
                 changed.insert(id.clone(), self.state_json(id, s));
                 let was = self.told.get(id).cloned();
-                self.mark_news(was.as_ref(), s);
+                self.mark_news(id, was.as_ref(), s);
             }
         }
         // A chat closed in the middle of a turn runs nowhere.
@@ -1223,7 +1241,7 @@ impl Hub {
                     });
                 }
                 self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": shared,
-                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatMarks": true, "chatHandoff": true, "chatWake": true, "tidy": true,
+                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatMarks": true, "chatHandoff": true, "chatLater": true, "chatWatch": true, "chatWake": true, "tidy": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
                 self.send_limits();
             }
@@ -2478,10 +2496,11 @@ impl Hub {
                     s.failed = line.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                     s.last_result_at = at;
                     s.perm_pending.clear();
-                    let sid = s.session_id.clone();
+                    let (sid, agent) = (s.session_id.clone(), s.agent.clone());
                     self.last_activity = now_ms();
-                    self.keep_result(id, at, sid);
+                    self.keep_result(id, at, sid.clone());
                     if quiet { self.read_here(id, at); }
+                    self.limit_stop(id, &agent, sid, &line);
                 }
                 if kind == "assistant" { self.bot_heard(id, &line); }
                 let stream = if kind == "stream_event" { line.pointer("/event/type").and_then(Value::as_str).map(str::to_owned) } else { None };
@@ -3037,6 +3056,7 @@ impl Hub {
 
     fn hear_limits(&mut self, agent: &str, said: limits::Said) {
         if let Some(frame) = self.limits.hear(agent, said) { self.send_all(frame); }
+        self.limit_ends(agent);
     }
 
     fn new_account(&mut self, agent: &str) {
@@ -3186,6 +3206,8 @@ impl Hub {
         self.uploads.sweep();
         self.tick_bots();
         self.tick_inbox();
+        self.tick_later();
+        self.tick_watch();
         self.upkeep();
         self.end_incognito();
         if self.clients.values().any(|c| !c.hidden) && self.limits.due(now, self.last_activity) { self.look_at_limits(); }

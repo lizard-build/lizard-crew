@@ -109,6 +109,15 @@ async function playTurn(t, turn, text) {
     if (text.startsWith("close")) note("thread/closed", { threadId });
     return;
   }
+  // "plan out 90": the plan is used up, for so many seconds.
+  const spent = /\bplan out (\d+)\b/.exec(text.split("\u200c").at(-1));
+  if (spent) {
+    Object.assign(LIMITS.primary, { usedPercent: 100, resetsAt: Math.floor(Date.now() / 1000) + Number(spent[1]) });
+    note("account/rateLimits/updated", { rateLimits: LIMITS });
+    const error = { message: "You've hit your usage limit. Upgrade to Pro, or try again in 1 hour 30 minutes.", codexErrorInfo: "usageLimitExceeded" };
+    note("error", { threadId, turnId, error, willRetry: false });
+    return done("failed", error);
+  }
   if (text.startsWith("fail")) return done("failed", { message: "boom" });
   if (text.startsWith("hang")) {
     note("item/started", { threadId, turnId, item: { type: "agentMessage", id: `m-${turnId}`, text: "" } });

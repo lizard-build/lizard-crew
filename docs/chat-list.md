@@ -31,7 +31,8 @@ The app sends:
     { type: "chatMark", sessionId }                              // takes the mark off
 
 Every 30 seconds the host looks for snoozes whose time has come and sends a push for each ("The snooze
-is over."). A prompt the host sends itself (a wake, a routine) leaves a snooze as it is.
+is over."). A prompt the host sends itself (a wake, a routine) leaves a snooze as it is. A computer that
+sleeps wakes for it: the host's alarm is set to the next snooze too (docs/limits.md, "The alarm").
 
 A page finds out from `cloudHello` (`chatMarks: true`) whether the host knows marks. With an older host
 the groups are there and the two buttons are not.

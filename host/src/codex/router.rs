@@ -284,6 +284,11 @@ impl Router {
             "permissionMode": c.spec.get("permissionMode") }))
     }
 
+    /// The folder a chat works in.
+    pub fn cwd(&self, id: &str) -> Option<String> {
+        self.chats.iter().find(|c| c.id == id).and_then(|c| c.spec.get("cwd")?.as_str().map(str::to_owned))
+    }
+
     /// The Codex chats for the daemonSnapshot frame.
     pub fn snapshot(&self, active: Option<&str>) -> Vec<Value> {
         self.chats.iter().map(|c| json!({

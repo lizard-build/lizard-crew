@@ -356,6 +356,22 @@
     book.chats.set(sessionId, { ...plain, ...(mark === "done" ? { done: Date.now() } : mark === "snoozed" ? { snoozed: until } : {}) });
     sendHost({ type: "chatMark", sessionId, mark: mark || null, ...(mark === "snoozed" ? { until } : {}), at: Date.now() });
   };
+  // A chat that stopped at its plan's limit goes on by itself when that is over, or not
+  // (Web/pwa/limit-stop.inc.js).
+  globalThis.__botLater = (sessionId, on) => {
+    const e = book.chats.get(sessionId);
+    if (!e?.limit) return;
+    book.chats.set(sessionId, { ...e, limit: { ...e.limit, at: on ? Math.max(e.limit.until, Date.now()) : null } });
+    sendHost({ type: "chatLater", sessionId, on, at: Date.now() });
+  };
+  // A chat looks after its pull request ({ repo, number }), or (null) no longer (Web/pwa/pull-watch.inc.js).
+  globalThis.__botWatch = (sessionId, pull) => {
+    const e = book.chats.get(sessionId);
+    if (!e) return;
+    const { watch, ...plain } = e;
+    book.chats.set(sessionId, pull ? { ...plain, watch: pull } : plain);
+    sendHost({ type: "chatWatch", sessionId, on: !!pull, ...pull, at: Date.now() });
+  };
   globalThis.__botForget = (item) => {
     if (!item?.sessionId) return;
     globalThis.__botPages?.drop((page) => page.sessionId === item.sessionId);
@@ -387,6 +403,18 @@
       if (t && !(chatTimes.get(to) >= t)) { chatTimes.set(to, t); moved = true; }
     }
     for (const [key, m] of outbox) {
+      if (m.type === "chatLater") {
+        const limit = book.chats.get(m.sessionId)?.limit;
+        if (!limit || !!limit.at === m.on || Date.now() - m.at > 120000) outbox.delete(key);
+        else if (!msg.delta) { try { hostPost?.(m); } catch (_) {} }
+        continue;
+      }
+      if (m.type === "chatWatch") {
+        const e = book.chats.get(m.sessionId);
+        if (!e || (e.watch?.number || 0) === (m.on ? m.number : 0) || Date.now() - m.at > 120000) outbox.delete(key);
+        else if (!msg.delta) { try { hostPost?.(m); } catch (_) {} }
+        continue;
+      }
       if (m.type === "chatMark") {
         // The host's own word since (a prompt ends Done): a mark that is minutes old is not said again.
         const e = book.chats.get(m.sessionId), has = e?.snoozed ? "snoozed" : e?.done ? "done" : null;
