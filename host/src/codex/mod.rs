@@ -339,6 +339,12 @@ impl Codex {
         self.inner.handle(msg);
     }
 
+    /// A whole conversation's events, for the agent that takes the chat over (handoff.rs).
+    pub fn whole(&self, thread: String) -> impl std::future::Future<Output = Result<Vec<Value>, String>> + Send + 'static {
+        let me = self.inner.clone();
+        async move { me.whole_thread(&thread).await }
+    }
+
     /// The chat a relay session name belongs to, or None when that chat is gone (or the
     /// thread is a prewarmed spare nobody took): the relay then refuses the call.
     pub fn browser_owner(&self, session: &str) -> Option<String> {

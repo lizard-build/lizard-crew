@@ -282,7 +282,7 @@
   function botReadPage(target, timeout) {
     const key = viewKey(target), scope = viewScope(), sid = target.sessionId, time = botListTime(sid);
     return globalThis.__botRead({
-      type: "loadTranscript", id: target.id, agent: target.harness || "claude", sessionId: sid,
+      type: "loadTranscript", id: target.id, agent: botAgentOf(target), sessionId: sid,
       cwd: target.cwd, paged: true, recent: true, pageBytes: BOT_FIRST_PAGE_BYTES, ifRevision: botPages.info(key)?.revision,
     }, null, timeout).then((msg) => {
       if (msg?.type !== "transcript" || msg.sessionId !== sid || viewKey(target) !== key) return msg;

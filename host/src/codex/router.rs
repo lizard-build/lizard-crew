@@ -268,6 +268,11 @@ impl Router {
         std::mem::take(&mut self.moves)
     }
 
+    /// The chat's conversation, once Codex began a turn in it.
+    pub fn begun(&self, id: &str) -> Option<String> {
+        self.chats.iter().find(|c| c.id == id && !c.turn_ids.is_empty())?.session_id.clone()
+    }
+
     /// The chat that holds each conversation here, by conversation id.
     pub fn tabs(&self) -> impl Iterator<Item = (&String, &String)> {
         self.chats.iter().filter_map(|c| c.session_id.as_ref().map(|sid| (sid, &c.id)))
