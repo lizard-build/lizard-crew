@@ -1,8 +1,10 @@
 # A chat that stopped at its plan's limit
 
 A turn ends because the Claude, ChatGPT or Grok plan has nothing left. The end of the chat then shows
-which limit it is and when it is over, with two ways on:
+which limit it is and when it is over, with these ways on:
 
+- **Continue with b@x.y**: another account of the same agent (docs/accounts.md). With one signed in this
+  happens by itself, unless that is switched off; then it is a button.
 - **Continue at 6:21 PM**: the host sends "Continue" itself half a minute after the limit's end. No app
   has to be open and the computer may sleep until then. Cancel takes it back.
 - **Continue with ChatGPT**: another signed-in agent goes on at once in the same chat (docs/handoff.md).
@@ -21,11 +23,11 @@ After the time has passed the card has one button, Continue. In the chat list su
 | Codex | the limits Codex last told (`account/rateLimits/updated`) |
 | Grok | the limits the host reads for the usage panel (`limits.rs`) |
 
-Without a time there is no "Continue at", only the other agent. Not for an incognito chat, a bot's chat
+Without a time there is no "Continue at", only the other account or agent. Not for an incognito chat, a bot's chat
 or a chat on a model of the user's own.
 
 What it knows is in the chat book, so it outlives the host: `stops` in `chat-book.json`, by the
-conversation's id: `{ agent, window, until, at, start, tries }`. `at` is set while the chat is to go on by
+conversation's id: `{ agent, window, until, at, start, tries, account, next, with }`. `at` is set while the chat is to go on by
 itself; `start` is what the host needs to start the agent again with the same folder, model and effort.
 A new turn clears it, whoever begins it.
 

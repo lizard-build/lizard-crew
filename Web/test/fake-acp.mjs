@@ -1,8 +1,9 @@
 // Both CLIs speak ACP on stdio. Exercise the real daemon without calling a model.
 import { createInterface } from "node:readline";
 import { strict as assert } from "node:assert";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { grokLogin, spent, who } from "./fake-accounts.mjs";
 
 const [agent, ...args] = process.argv.slice(2);
 // `grok login --device-auth` saves the sign-in where the agent reads it.
@@ -13,10 +14,11 @@ if (agent === "grok" && args[0] === "login") {
     + "Confirm this code in your browser:\n\n  TEST-C0DE\n\n\x1b[90mOnly continue with a code you requested.\x1b[0m\n\nWaiting for authorization...\n");
   await new Promise((r) => setTimeout(r, 1500));
   mkdirSync(join(grokAuth, ".."), { recursive: true });
-  writeFileSync(grokAuth, "{}");
+  if (!grokLogin()) writeFileSync(grokAuth, "{}");
   process.exit(0);
 }
 assert.deepEqual(args, agent === "grok" ? ["agent", "stdio"] : ["--acp"]);
+const me = agent === "grok" ? who("grok") : undefined;
 const sid = "session-001"; // The providers are allowed to use identical IDs.
 const send = (m) => console.log(JSON.stringify({ jsonrpc: "2.0", ...m }));
 const update = (update) => send({ method: "session/update", params: { sessionId: sid, update } });
@@ -133,6 +135,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "session/prompt") {
     assert.equal(params.sessionId, sid);
     const text = params.prompt.at(-1).text;
+    if (agent === "grok" && process.env.FAKE_GROK_LOG) appendFileSync(process.env.FAKE_GROK_LOG, JSON.stringify({ prompt: text, account: me, loaded }) + "\n");
+    if (spent(me) || /\bplan out\b/.test(text)) { send({ id, error: { code: 429, message: "quota" } }); continue; }
     if (text.endsWith("wait for stop")) { chunk("waiting to stop now."); continue; }
     if (text.endsWith("which settings")) {
       chunk(agent === "grok" ? `settings ${config.model}/${config.reasoning_effort}/${config.plan ? "plan" : config.mode}` : `settings ${config.model}/${config.mode}`);

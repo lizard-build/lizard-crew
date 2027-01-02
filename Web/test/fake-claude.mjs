@@ -12,12 +12,15 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { fakeTasks } from "./fake-tasks.mjs";
 import { fakeAsks } from "./fake-asks.mjs";
+import { claudeLogin, spent, who } from "./fake-accounts.mjs";
 
 const args = process.argv.slice(2);
 const note = (o) => { if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ pid: process.pid, at: Date.now(), ...o }) + "\n"); };
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 if (args.includes("--version")) { console.log("2.1.999 (Claude Code)"); process.exit(0); }
-if (args[0] === "auth" && args[1] === "status") { console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: "me@example.com", subscriptionType: "max" })); process.exit(0); }
+const me = who("claude");
+if (args[0] === "auth" && args[1] === "status") { console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: me || "me@example.com", subscriptionType: "max" })); process.exit(0); }
+if (args[0] === "auth" && args[1] === "login") await claudeLogin();
 let cwd = process.cwd();
 const sessionId = opt("--resume") || randomUUID();
 let model = opt("--model") || "claude-opus-5-5";
@@ -32,7 +35,7 @@ const save = (o) => appendFileSync(file, JSON.stringify({ ...o, sessionId, cwd, 
 let pendingTool = null, n = 0, streaming = false, stop = false, context = 10;
 // asks: the host only asks it something (ask_claude in daemon.rs), no chat.
 note({ start: true, asks: args.includes("--no-session-persistence") || undefined, cwd, model, mode, effort: opt("--effort"), resume: opt("--resume"), flag: args.includes("--mcp-config"),
-  config: process.env.CLAUDE_CONFIG_DIR, memory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY !== "1" });
+  account: me, config: process.env.CLAUDE_CONFIG_DIR, memory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY !== "1" });
 if (args.includes("--resume") && process.env.FAKE_CLAUDE_LOG && !existsSync(file)) { console.error("No conversation found with session ID: " + sessionId); process.exit(1); }
 
 const LEVELS = ["low", "medium", "high", "xhigh", "max"], levels = (list) => ({ supportsEffort: true, supportedEffortLevels: list });
@@ -131,9 +134,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (/\bdie before\b/.test(text) && process.env.FAKE_CLAUDE_LOG && !existsSync(process.env.FAKE_CLAUDE_LOG + ".died")) { appendFileSync(process.env.FAKE_CLAUDE_LOG + ".died", ""); process.exit(1); }
-  note({ prompt: text, model, mode });
+  note({ prompt: text, model, mode, account: me });
   const whole = text; // as claude keeps it: what host/src/handoff.rs put before the words too
-  text = text.replace(/^\u200b{3}<handoff>[^]*?\u200c{3}/, "");
+  text = text.replace(/^\u200b{3}<(?:handoff|account)>[^]*?\u200c{3}/, "");
+  if (spent(me)) text = "plan out " + Math.ceil(spent(me) - Date.now() / 1000);
   lastText = text;
   init();
   // "background": a job that goes on after the reply.

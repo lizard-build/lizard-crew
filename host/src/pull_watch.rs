@@ -129,7 +129,7 @@ impl Hub {
             (w.next, w.due) = (now + *CHECKS_MS, now + ASLEEP_MS[0]);
             let start = w.start.clone();
             self.book.set_watch(&sid, Some(w));
-            return self.watch_says(&sid, start, news.prompt(&pull), now);
+            return self.watch_says(&sid, start, news.prompt(&pull));
         }
         // All is well with it: said once for a commit, not of one that was well when this began.
         let head = str_of(&pull, "head").unwrap_or("").to_owned();
@@ -150,13 +150,9 @@ impl Hub {
     }
 
     /// The prompt goes to the chat as if an app had sent it, to one that is closed too.
-    fn watch_says(&mut self, sid: &str, mut start: Value, text: String, now: u64) {
-        let id = self.canonical_tabs().get(sid).cloned().unwrap_or_else(|| format!("cloud-{sid}"));
-        log!("{id} goes on by itself: news on its pull request");
-        let agent = str_of(&start, "agent").unwrap_or("claude").to_owned();
-        for (k, v) in [("type", json!("start")), ("id", json!(id)), ("resume", json!(sid)), ("lazy", json!(true))] { start[k] = v; }
-        self.from_client(start);
-        self.from_client(json!({ "type": "prompt", "id": id, "agent": agent, "text": text, "promptId": format!("watch-{sid}-{now}") }));
+    fn watch_says(&mut self, sid: &str, start: Value, text: String) {
+        log!("{sid} goes on by itself: news on its pull request");
+        self.go_on(sid, start, &text, "watch", "");
     }
 
     fn unwatch(&mut self, sid: &str, w: &Watch, why: &str) {

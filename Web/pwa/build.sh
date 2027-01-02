@@ -62,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/inbox.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/limits.inc.js" "$WEB/pwa/limit-stop.inc.js" "$WEB/pwa/pull-watch.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/bar.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/handoff.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js" "$WEB/pwa/dictation.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/inbox.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/limits.inc.js" "$WEB/pwa/limit-stop.inc.js" "$WEB/pwa/pull-watch.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/bar.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/handoff.inc.js" "$WEB/pwa/accounts.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js" "$WEB/pwa/dictation.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -129,9 +129,10 @@ sedi '/^  function renderSettingsConnection() {$/,/^  }$/d
   }
   s/^        hostVersion = msg.version || 0;$/        hostVersion = msg.version || 0; botHostReady(msg);/
   s/^      case "ownModels": case/      case "agentAccounts": botTakeAccounts(msg); break;\
+      case "accountError": botAccountError(msg); break;\
       case "limits": botLimitsHear(msg); break;\
       case "ownModels": case/' "$PANEL_JS"
-for hook in '  function renderSettings() { botRenderSettings(); }' 'settingsTab = botSettingsStart();' 'hostVersion = msg.version || 0; botHostReady(msg);' 'case "agentAccounts": botTakeAccounts(msg); break;' 'case "limits": botLimitsHear(msg); break;'; do
+for hook in '  function renderSettings() { botRenderSettings(); }' 'settingsTab = botSettingsStart();' 'hostVersion = msg.version || 0; botHostReady(msg);' 'case "agentAccounts": botTakeAccounts(msg); break;' 'case "accountError": botAccountError(msg); break;' 'case "limits": botLimitsHear(msg); break;'; do
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing settings hook $hook" >&2; exit 1; }
 done
 [ "$(grep -acF 'botFileAbout(agent, cfgKey)' "$PANEL_JS")" = 2 ] && ! grep -qaE 'settings-filepick"|renderSettingsConnection|in the cloud sandbox"' "$PANEL_JS" || { echo "build.sh: the settings patch did not apply" >&2; exit 1; }
@@ -505,8 +506,8 @@ if grep -qF 'r.restoreTimer = setTimeout' "$RUNTIME"; then echo "build.sh: the r
 # the card shows the code field at once (__botPasteLogin, Web/pwa/chat-sync.inc.js).
 AUTH_LINE='        if (chat) loginShowUrl(chat, msg.url, msg.code);'
 grep -qF "$AUTH_LINE" "$PANEL_JS" || { echo "build.sh: authUrl's line not found in chat.js" >&2; exit 1; }
-sedi 's/^        if (chat) loginShowUrl(chat, msg.url, msg.code);$/        if (chat) { loginShowUrl(chat, msg.url, msg.code); if (msg.paste) globalThis.__botPasteLogin?.(chat); }/' "$PANEL_JS"
-grep -qF 'if (msg.paste) globalThis.__botPasteLogin?.(chat); }' "$PANEL_JS" || { echo "build.sh: the authUrl patch did not apply" >&2; exit 1; }
+sedi 's/^        if (chat) loginShowUrl(chat, msg.url, msg.code);$/        if (chat) { loginShowUrl(chat, msg.url, msg.code); if (msg.paste) globalThis.__botPasteLogin?.(chat, msg.own); }/' "$PANEL_JS"
+grep -qF 'if (msg.paste) globalThis.__botPasteLogin?.(chat, msg.own); }' "$PANEL_JS" || { echo "build.sh: the authUrl patch did not apply" >&2; exit 1; }
 
 # Connecting (Web/pwa/connect.inc.js, spliced in before the port): the saved address is opened at
 # once and checked beside it; ensure() is for the first time and for when that fails.
@@ -1059,7 +1060,7 @@ s/chat.botKept = chat.botEdit = null;/& botOverReset(chat);/
 s/type: "rewind", id: chat.id, turnIndex, text: newText, images }/type: "rewind", id: chat.id, turnIndex, text: newText, images, handoff: botOverFirstAt(chat, turnIndex) }/
 s/itemId: edit.itemId, text: input.value })/itemId: edit.itemId, text: input.value, handoff: botOverFirst(row) })/
 s/^    if (chat.harness === "codex") return;$/    if (chat.harness === "codex" || chat.botFrom || !bubble.classList.contains("editable")) return;/
-s/^    if (chat.rewindPending || bubble.classList.contains("editing")) return;$/    if (chat.rewindPending || chat.botFrom || bubble.classList.contains("editing")) return;/' "$PANEL_JS"
+s/^    if (chat.rewindPending || bubble.classList.contains("editing")) return;$/    if (chat.rewindPending || chat.botFrom || botOtherAccount(chat) || bubble.classList.contains("editing")) return;/' "$PANEL_JS"
 sedi '/^  function toggleModelMenu() {$/,/^  }$/s/^    if (botAcp(activeHarness()) \&\& !botAcpControls(activeHarness())) return;$/    if (botAcp(activeHarness()) \&\& !botAcpControls(activeHarness()) \&\& !botOverMay(chats.get(activeId))) return;/
 /^  function startChatSession(chat, resume) {$/a\
     if (botOverWaits(chat)) return;
@@ -1072,7 +1073,7 @@ for line in 'moveNote: t.moveNote, botFrom: t.botFrom }' '&& !botOverMay(chats.g
     'obj.agent = botAgentFor(c, obj);' '!botOverHeard(chat, d.session_id)) chat.sessionId' '    botLeaveAgent(chat);' 'handoff: botOverOut(chat), promptId:' '    botOverSent(chat);' '    botOverDraw(chat, silent);' \
     'harness: pageOf.harness,' '    page.botEarlier = pageOf.botEarlier;' '!page.botEarlier) chat.turnIndexCounter +=' 'if (chat.botEarlier && opts) opts =' '        botOverSeen(chat, content);' '        botOverSeen(chat, event.text);' \
     '        botOverKept(old, chat, state);' '    if (botOverWaits(chat) || botKeepChoice(chat)) return;' 'chat.botEdit = null; botOverReset(chat);' 'handoff: botOverFirstAt(chat, turnIndex) }' 'handoff: botOverFirst(row) })' \
-    '|| chat.botFrom || !bubble.classList.contains("editable")) return;' 'if (chat.rewindPending || chat.botFrom ||' '    if (botOverWaits(chat)) return;' '    botOverBack(chat);' 'chat.historyCursor.kind !== "earlier") {'; do
+    '|| chat.botFrom || !bubble.classList.contains("editable")) return;' 'if (chat.rewindPending || chat.botFrom || botOtherAccount(chat) ||' '    if (botOverWaits(chat)) return;' '    botOverBack(chat);' 'chat.historyCursor.kind !== "earlier") {'; do
   [ "$(grep -acF -- "$line" "$PANEL_JS")" -ge 1 ] || { echo "build.sh: the handoff patch '$line' did not apply" >&2; exit 1; }
 done
 # A patch that breaks a script stops the page from starting ("Couldn't open chats"): fail here.

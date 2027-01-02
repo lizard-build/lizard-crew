@@ -62,6 +62,11 @@ pub struct Stop {
     pub start: Value,
     /// How many times in a row it went on by itself and met the limit again.
     pub tries: u8,
+    /// The account that ran out, another one with something left { id, name }, and whether the chat
+    /// goes on with that one now (switch.rs).
+    pub account: String,
+    pub next: Value,
+    pub with: bool,
 }
 
 /// The pull request a chat looks after (pull_watch.rs), and what of it the chat was told.
@@ -110,6 +115,10 @@ pub struct Book {
     watches: HashMap<String, Watch>,
     /// Conversations a chat left for a new one, old session id to new (Book::replace).
     moved: HashMap<String, (String, u64)>,
+    /// Whose each ChatGPT conversation is, by the account's id (logins.rs). Nothing here: the first
+    /// account's. And the first account, and the one in use with its name.
+    owners: HashMap<String, String>,
+    codex: (Option<String>, Option<(String, String)>),
     /// The conversation each of these goes on from, with another agent (Book::take_over):
     /// { agent, sessionId, cwd, title, ask, at }.
     from: HashMap<String, Value>,
@@ -144,13 +153,14 @@ impl Book {
         let from = saved.get("from").and_then(Value::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
         let stops = saved.get("stops").cloned().and_then(|s| serde_json::from_value(s).ok()).unwrap_or_default();
         let watches = saved.get("watches").cloned().and_then(|s| serde_json::from_value(s).ok()).unwrap_or_default();
-        Book { path, chats: HashMap::new(), names, removed, marks, stops, watches, moved, from, own: HashSet::new(), loaded: false, changed: HashSet::new() }
+        let owners = saved.get("owners").cloned().and_then(|s| serde_json::from_value(s).ok()).unwrap_or_default();
+        Book { path, chats: HashMap::new(), names, removed, marks, stops, watches, owners, codex: (None, None), moved, from, own: HashSet::new(), loaded: false, changed: HashSet::new() }
     }
 
     fn save(&self) {
         let moved: HashMap<&String, Value> = self.moved.iter().map(|(k, (to, at))| (k, json!([to, at]))).collect();
         let marks: HashMap<&String, Value> = self.marks.iter().map(|(k, m)| (k, json!(m.parts()))).collect();
-        let body = json!({ "names": self.names, "removed": self.removed, "marks": marks, "stops": self.stops, "watches": self.watches, "moved": moved, "from": self.from });
+        let body = json!({ "names": self.names, "removed": self.removed, "marks": marks, "stops": self.stops, "watches": self.watches, "owners": self.owners, "moved": moved, "from": self.from });
         let _ = write_private(&self.path, body.to_string().as_bytes());
     }
 
@@ -279,6 +289,30 @@ impl Book {
         self.watches.iter().filter(|(sid, _)| !self.chats.get(*sid).is_some_and(|c| self.is_removed(sid, u(c, "updatedAt"))))
     }
 
+    /// The first ChatGPT account here, and the one in use: its id and name.
+    pub fn set_codex(&mut self, first: Option<String>, here: Option<(String, String)>) {
+        if self.codex == (first.clone(), here.clone()) { return; }
+        self.codex = (first, here);
+        self.changed.extend(self.chats.iter().filter(|(_, c)| c["agent"] == "codex").map(|(sid, _)| sid.clone()));
+    }
+    /// A ChatGPT conversation is the account's that it began with, for good: opening it with another
+    /// one in use does not make it theirs.
+    pub fn set_owner(&mut self, sid: &str, account: &str) {
+        if sid.is_empty() || self.owners.contains_key(sid) { return; }
+        self.owners.insert(sid.to_owned(), account.to_owned());
+        self.save();
+        self.changed.insert(sid.to_owned());
+    }
+    fn owner(&self, sid: &str) -> Option<&str> {
+        self.owners.get(sid).or(self.codex.0.as_ref()).map(String::as_str)
+    }
+    /// The name of the account in use, when this ChatGPT conversation is another one's.
+    pub fn other_account(&self, sid: &str) -> Option<&str> {
+        if self.chats.get(sid).is_some_and(|c| c["agent"] != "codex") { return None; }
+        let (id, name) = self.codex.1.as_ref()?;
+        self.owner(sid).filter(|o| o != id).map(|_| name.as_str())
+    }
+
     /// When the next snooze ends.
     pub fn next_back(&self) -> Option<u64> {
         self.marks.values().filter_map(|m| match m { Mark::Snoozed(until) => Some(*until), _ => None }).min()
@@ -388,6 +422,7 @@ impl Book {
         self.marks.remove(&sid);
         self.stops.remove(&sid);
         self.watches.remove(&sid);
+        self.owners.remove(&sid);
         if self.removed.len() > REMOVED_MAX {
             let mut by_age: Vec<(String, u64)> = self.removed.iter().map(|(k, v)| (k.clone(), *v)).collect();
             by_age.sort_by_key(|(_, at)| *at);
@@ -425,7 +460,10 @@ impl Book {
         }
         if let Some(s) = self.stops.get(sid) {
             e["limit"] = json!({ "agent": s.agent, "window": s.window, "until": s.until, "at": s.at });
+            if s.next.is_object() { e["limit"]["next"] = s.next.clone(); }
+            if s.with { e["limit"]["with"] = json!(true); }
         }
+        if let Some(name) = self.other_account(sid).filter(|_| c["agent"] == "codex") { e["account"] = json!(name); }
         if let Some(w) = self.watches.get(sid) {
             e["watch"] = json!({ "repo": w.repo, "number": w.number });
         }
@@ -620,6 +658,22 @@ mod tests {
         assert!(b.watch("a").is_none() && b.watch("d").is_some_and(|w| w.turns == 1));
         b.remove("d", 1000);
         assert_eq!(b.watches().count(), 0);
+    }
+
+    #[test]
+    fn a_chatgpt_conversation_stays_with_the_account_it_began_with() {
+        let mut b = book("owners");
+        let gpt = |sid: &str| { let mut c = chat(sid, sid, 100); c["agent"] = json!("codex"); c };
+        b.load(vec![gpt("old"), gpt("one"), chat("c", "claude", 100)]);
+        b.set_codex(Some("a".into()), Some(("a".into(), "a@x.y".into())));
+        b.set_owner("one", "a");
+        assert!(["old", "one", "c"].iter().all(|s| b.other_account(s).is_none()));
+        b.set_codex(Some("a".into()), Some(("b".into(), "b@x.y".into())));
+        // Opened with the other account in use; and one that began with it.
+        b.set_owner("one", "b");
+        b.touch(gpt("two"));
+        b.set_owner("two", "b");
+        assert_eq!(["old", "one", "two", "c"].map(|s| b.other_account(s)), [Some("b@x.y"), Some("b@x.y"), None, None]);
     }
 
     #[test]

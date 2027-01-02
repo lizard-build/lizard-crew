@@ -42,18 +42,24 @@ impl Hub {
     /// A turn ended with this `result`.
     pub(super) fn limit_stop(&mut self, id: &str, agent: &str, sid: Option<String>, result: &Value) {
         let (hit, again) = (self.stops.hit.remove(id), self.stops.again.remove(id));
-        let failed = result["is_error"] == true && says_limit(str_of(result, "result").unwrap_or(""));
-        let Some(sid) = sid.filter(|_| failed && !self.incognito.has(id) && crate::bots::parse(id).is_none()) else { return };
-        let Some(start) = self.start_of(id, agent) else { return };
+        if result["is_error"] != true || !says_limit(str_of(result, "result").unwrap_or("")) { return; }
         // A model of the user's own has a provider's limit, not the plan's.
-        if crate::own_models::is(str_of(&start, "model")) { return; }
+        if self.spec_of(id).is_some_and(|s| crate::own_models::is(str_of(&s, "model"))) { return; }
         let now = now_ms();
         let (window, until) = hit.unwrap_or_default();
         let until = until.filter(|t| *t > now).or_else(|| self.limits.until(agent, now));
+        let (account, next, auto, until) = self.ran_out(id, agent, window.as_deref(), until, now);
+        let Some(sid) = sid.filter(|_| !self.incognito.has(id) && crate::bots::parse(id).is_none()) else {
+            if auto { self.bot_ran_out(agent, next); }
+            return;
+        };
+        let Some(start) = self.start_of(id, agent) else { return };
+        if let Some(next) = next.as_ref().filter(|_| auto) { log!("{id} met the limit of {agent}, and goes on with {}", next.id); }
         let tries = again.filter(|(at, _)| now.saturating_sub(*at) < AGAIN_MS).map_or(0, |(_, n)| n);
-        let at = until.filter(|_| tries > 0 && tries < TRIES).map(|t| t + *AFTER_MS);
-        log!("{id} met the limit of {agent}{}", if at.is_some() { ", and waits for its end again" } else { "" });
-        self.book.set_stop(&sid, Some(Stop { agent: agent.to_owned(), window, until, at, start, tries }));
+        let at = if auto { Some(now) } else { until.filter(|_| tries > 0 && tries < TRIES).map(|t| t + *AFTER_MS) };
+        if !auto { log!("{id} met the limit of {agent}{}", if at.is_some() { ", and waits for its end again" } else { "" }); }
+        let next = next.map_or(Value::Null, |a| crate::logins::brief(&a));
+        self.book.set_stop(&sid, Some(Stop { agent: agent.to_owned(), window, until, at, start, tries, account, next, with: auto }));
         self.wait_later(at);
     }
 
@@ -80,6 +86,7 @@ impl Hub {
         let Some(sid) = str_of(msg, "sessionId") else { return };
         let Some(mut stop) = self.book.stop(sid).cloned() else { return };
         stop.at = stop.until.filter(|_| msg["on"] == true).map(|t| t.max(now_ms()) + *AFTER_MS);
+        stop.with = false;
         // The model may be another one since.
         if let Some(start) = self.canonical_tabs().get(sid).and_then(|id| self.start_of(id, &stop.agent)) { stop.start = start; }
         let at = stop.at;
@@ -91,7 +98,8 @@ impl Hub {
     pub(super) fn limit_ends(&mut self, agent: &str) {
         let now = now_ms();
         let Some(until) = self.limits.until(agent, now) else { return };
-        let open: Vec<(String, Stop)> = self.book.stops().filter(|(_, s)| s.agent == agent && s.until.is_none()).map(|(sid, s)| (sid.clone(), s.clone())).collect();
+        let current = self.accounts.current(agent).unwrap_or_default();
+        let open: Vec<(String, Stop)> = self.book.stops().filter(|(_, s)| s.agent == agent && s.until.is_none() && (s.account.is_empty() || s.account == current)).map(|(sid, s)| (sid.clone(), s.clone())).collect();
         for (sid, stop) in open { self.book.set_stop(&sid, Some(Stop { until: Some(until), ..stop })); }
     }
 
@@ -108,15 +116,25 @@ impl Hub {
         let tabs = self.canonical_tabs();
         for (sid, stop) in due {
             let late = now - stop.at.unwrap_or(now) > LATE_MS;
-            self.book.set_stop(&sid, Some(Stop { at: None, ..stop.clone() }));
             let id = tabs.get(&sid).cloned().unwrap_or_else(|| format!("cloud-{sid}"));
-            if late { log!("{id} was to go on by itself long ago: it stays"); continue; }
-            log!("{id} goes on by itself: the limit is over");
-            self.stops.again.insert(id.clone(), (now, stop.tries + 1));
-            let mut start = stop.start;
-            for (k, v) in [("type", json!("start")), ("id", json!(id)), ("resume", json!(sid)), ("lazy", json!(true))] { start[k] = v; }
-            self.from_client(start);
-            self.from_client(json!({ "type": "prompt", "id": id, "agent": stop.agent, "text": WORDS, "promptId": format!("later-{sid}-{now}") }));
+            if late {
+                log!("{id} was to go on by itself long ago: it stays");
+                self.book.set_stop(&sid, Some(Stop { at: None, with: false, ..stop }));
+                continue;
+            }
+            match self.ready_for(&stop, now) {
+                Ok(true) => {}
+                Ok(false) => { self.wait_later(Some(now + 500)); continue; }
+                Err(e) => {
+                    log!("{id} does not go on: {e}");
+                    self.book.set_stop(&sid, Some(Stop { at: None, with: false, next: Value::Null, ..stop }));
+                    continue;
+                }
+            }
+            self.book.set_stop(&sid, Some(Stop { at: None, with: false, ..stop.clone() }));
+            log!("{id} goes on by itself{}", if stop.with { " with another account" } else { ": the limit is over" });
+            self.stops.again.insert(id, (now, if stop.with { 0 } else { stop.tries + 1 }));
+            self.go_on(&sid, stop.start, WORDS, "later", &stop.account);
         }
     }
 }

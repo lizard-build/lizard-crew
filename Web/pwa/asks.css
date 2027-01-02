@@ -143,6 +143,10 @@ body .md-list > .bot-task-item { list-style: none; }
 .bot-trouble-title { color: var(--text-primary); font-size: var(--fs-body); font-weight: 500; line-height: var(--lh-body); }
 .bot-trouble-text { margin-top: 2px; color: var(--text-secondary); font-size: var(--fs-sub); line-height: var(--lh-sub); }
 .bot-stop-acts { flex: 0 1 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.bot-stop-acts .bot-btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-many { flex-wrap: wrap; }
+.bot-many .bot-trouble-words { flex-basis: calc(100% - 60px); }
+.bot-many .bot-stop-acts { flex: 1 0 100%; box-sizing: border-box; padding-left: 31px; justify-content: flex-start; }
 .bot-stop-said { display: none !important; }
 .bot-left-out { color: var(--text-tertiary); font-size: var(--fs-sub); line-height: var(--lh-sub); }
 body .session-failure { border-color: #2e2e2e; border-radius: 14px; background: #1b1b1b; }
@@ -209,7 +213,7 @@ body:not(.bot-keys) .settings-modal :is(button, a):focus-visible { outline: none
 .lizard-phone .session-failure-action.session-failure-action { width: 100%; height: 48px; border-radius: 14px; }
 .lizard-phone .bot-trouble { flex-wrap: wrap; border-radius: 18px; }
 .lizard-phone .bot-trouble-words { flex-basis: calc(100% - 60px); }
-.lizard-phone .bot-stop-acts { flex: 1 0 100%; }
+.lizard-phone .bot-stop-acts { flex: 1 0 100%; padding-left: 0; }
 .lizard-phone .bot-stop-acts .bot-btn { flex: 1 0 auto; min-height: 44px; border-radius: 13px; }
 .lizard-phone .bot-trouble-act { flex: 1 0 100%; min-height: 44px; border-radius: 13px; }
 .lizard-phone .sys-note.bot-note { font-size: var(--fs-small); }

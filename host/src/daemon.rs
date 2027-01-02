@@ -42,6 +42,8 @@ mod inbox;
 mod limit_stop;
 #[path = "pull_watch.rs"]
 mod pull_watch;
+#[path = "switch.rs"]
+mod switch;
 
 /// The protocol this host speaks; the app shows a banner below 47 (the Mac tools).
 pub const PROTOCOL: u64 = 100;
@@ -73,6 +75,8 @@ enum Ev {
     /// A finished background job's message: for the app that asked (history, folders, files), or
     /// for every app when no one asked (models, sign-in).
     Send(Option<u64>, Value),
+    /// What the agents say about their accounts (switch.rs), and which question it answers.
+    Accounts(Option<u64>, u64, Value),
     /// A frame of a chat's own (a bash run's output): sent and kept for a client that connects.
     Chat(Value),
     /// A frame from the Codex harness (ChatGPT chats); its router keeps the journal.
@@ -197,6 +201,8 @@ struct Session {
     /// The sign-in and the folder (warm.rs) as this claude read them.
     sign_in: u64,
     stamp: u64,
+    /// The account its agent was started with (logins.rs).
+    account: Option<String>,
     /// The session file's length when the last prompt was written.
     file_len: Option<u64>,
     /// No app has asked for this chat yet: the spare, or one brought back after a restart.
@@ -247,7 +253,7 @@ const ALONE_MS: u64 = 2 * 60_000;
 /// How long a pause may take.
 const PAUSE_MS: u64 = 120_000;
 /// What an app sends only because its user did something (Client::sleeps).
-const USER_FRAMES: &[&str] = &["clientActive", "prompt", "chatMark", "chatLater", "chatWatch", "interrupt", "restartSession", "chatWake", "bashExec", "permissionResult", "authLogin", "authCode", "acpKey", "rewind"];
+const USER_FRAMES: &[&str] = &["clientActive", "prompt", "chatMark", "chatLater", "chatWatch", "chatAccount", "accountUse", "interrupt", "restartSession", "chatWake", "bashExec", "permissionResult", "authLogin", "authCode", "acpKey", "rewind"];
 
 impl Session {
     fn new(id: &str, agent: &str, cwd: String, spec: Spec, session_id: Option<String>) -> Session {
@@ -256,7 +262,7 @@ impl Session {
             submitted: session_id.is_some(), session_id, replaces: None, gen: 0, pid: None, stdin: None, kill: None, started: false,
             running: false, failed: false, saw_init: false, resumed: false, pending: Vec::new(), held: Vec::new(), waits: Default::default(),
             stopping: None, blocked: false, in_turn: false, tasks: false, jobs: Default::default(), timers: false, up: false, born: None, spawned_at: 0, retried: false, relay: String::new(), used_at: now_ms(),
-            sign_in: 0, stamp: 0, file_len: None, hidden: false, perm_pending: HashMap::new(), ctrl_pending: HashMap::new(),
+            sign_in: 0, stamp: 0, account: None, file_len: None, hidden: false, perm_pending: HashMap::new(), ctrl_pending: HashMap::new(),
             rc_on: None, rc_rearm: false, journal: Vec::new(), block: None, stream_frames: Vec::new(), turn_started_at: 0, last_result_at: 0,
             stderr: String::new(), title: None, took_at: now_ms(), prompt_ids: Vec::new(),
         }
@@ -313,7 +319,9 @@ struct Client {
 struct Auth {
     gen: u64,
     id: String,
-    grok: bool,
+    agent: String,
+    /// To one more account, in a folder of its own (logins.rs).
+    fresh: bool,
     kill: Option<oneshot::Sender<()>>,
     stdin: mpsc::UnboundedSender<String>,
 }
@@ -321,6 +329,7 @@ struct Auth {
 struct Hub {
     own_models: crate::own_models::OwnModels,
     limits: limits::Limits,
+    accounts: switch::Accounts,
     bots: Bots,
     opts: Options,
     tx: Tx,
@@ -542,6 +551,7 @@ pub async fn serve(opts: Options) -> Result<()> {
     let hub = Hub {
         own_models,
         limits: limits::Limits::open(&opts.state),
+        accounts: switch::Accounts::open(&opts.state),
         bots: Bots::open(&opts.state),
         exe,
         opts,
@@ -739,8 +749,9 @@ impl Hub {
                     }
                 }
                 Ev::Claude { id, gen, line } => {
-                    if str_of(&line, "type") == Some("rate_limit_event") { self.hear_limits("claude", limits::of_reply(&line)); }
                     let id = self.owner(gen, id);
+                    // A turn of the account before this one says nothing about this one's plan.
+                    if str_of(&line, "type") == Some("rate_limit_event") && self.account_of(&id, "claude") == self.accounts.current("claude") { self.hear_limits("claude", limits::of_reply(&line)); }
                     if str_of(&line, "type") == Some("rate_limit_event") { self.claude_limit(&id, &line); }
                     self.claude_line(&id, gen, line);
                 }
@@ -773,6 +784,7 @@ impl Hub {
                         let _ = p.reply.send(json!({ "ok": false, "error": "Lizard Crew did not answer in time. Check with a read before you repeat an action; it may have happened." }));
                     }
                 }
+                Ev::Accounts(to, n, frame) => self.accounts_read(to, n, frame),
                 Ev::Send(to, msg) => {
                     self.origin = to;
                     if to.is_none() || to.is_some_and(|c| self.clients.contains_key(&c)) {
@@ -799,7 +811,7 @@ impl Hub {
                         }
                     }
                     match str_of(&frame, "type") {
-                        Some("planUsage") if frame.get("error").is_none() => self.hear_limits("codex", limits::of_plan_usage(&frame)),
+                        Some("planUsage") if frame.get("error").is_none() && self.account_of("", "codex") == self.accounts.current("codex") => self.hear_limits("codex", limits::of_plan_usage(&frame)),
                         Some("authDone") if frame["ok"] == true => self.new_account("codex"),
                         _ => {}
                     }
@@ -824,8 +836,10 @@ impl Hub {
                 Ev::OwnModels(frame) => self.send_all(frame),
                 Ev::Limits(said) => {
                     self.limits.looked();
-                    if said.contains(&("codex", limits::Said::Nothing)) { self.codex.handle(&json!({ "type": "planUsage", "agent": "codex" })); }
-                    for (agent, said) in said { self.hear_limits(agent, said); }
+                    if self.accounts.fresh() {
+                        if said.contains(&("codex", limits::Said::Nothing)) { self.codex.handle(&json!({ "type": "planUsage", "agent": "codex" })); }
+                        for (agent, said) in said { self.hear_limits(agent, said); }
+                    } else if self.limits.due_soon(now_ms()) { self.look_at_limits(); }
                 }
                 Ev::Bots(ev) => self.bot_event(ev),
                 Ev::Handed(h) => self.handed(*h),
@@ -1096,7 +1110,7 @@ impl Hub {
         if if sleeps { USER_FRAMES.contains(&kind.as_str()) } else { !matches!(kind.as_str(), "cloudPing" | "cloudStats") } {
             self.last_activity = now_ms();
         }
-        if self.from_bots(&kind, &msg) || self.from_inbox(&kind, &id, &mut msg) {
+        if self.from_bots(&kind, &msg) || self.from_accounts(&kind, &id, &msg) || self.from_inbox(&kind, &id, &mut msg) {
             return;
         }
         if id.starts_with("bot-") {
@@ -1241,7 +1255,7 @@ impl Hub {
                     });
                 }
                 self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": shared,
-                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatMarks": true, "chatHandoff": true, "chatLater": true, "chatWatch": true, "chatWake": true, "tidy": true,
+                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatMarks": true, "chatHandoff": true, "chatLater": true, "chatWatch": true, "accounts": true, "claudeOwn": self.accounts.logins.claude_again(), "chatWake": true, "tidy": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
                 self.send_limits();
             }
@@ -1450,8 +1464,9 @@ impl Hub {
                 self.own_models.handle(&msg, move |frame| { let _ = tx.send(Ev::Send(to, frame)); });
             }
             "agentAccounts" => {
-                let (tx, to, state) = (self.tx.clone(), self.origin, self.opts.state.clone());
-                tokio::spawn(async move { let _ = tx.send(Ev::Send(to, crate::accounts::frame(&state).await)); });
+                let to = self.origin;
+                self.tick_accounts();
+                self.send_accounts(to);
             }
             "refreshModels" if acp_models => {
                 let (tx, to, state, agent) = (self.tx.clone(), self.origin, self.opts.state.clone(), agent.to_owned());
@@ -1463,7 +1478,7 @@ impl Hub {
                 });
             }
             "refreshModels" => self.refresh_models(string_of(&msg, "cwd")),
-            "authLogin" => self.auth_login(&id, grok_login),
+            "authLogin" => self.auth_login(&id, if grok_login { "grok" } else { "claude" }, false),
             "authCode" => {
                 if let Some(auth) = &self.auth {
                     let _ = auth.stdin.send(format!("{}\n", str_of(&msg, "code").unwrap_or("").trim()));
@@ -1581,6 +1596,7 @@ impl Hub {
     fn codex_moves(&mut self) {
         for line in self.codex_router.take_moves() {
             if str_of(&line, "tab").is_some_and(|id| self.incognito.has(id)) { continue; }
+            if let Some(sid) = str_of(&line, "sessionId") { self.owns(sid); }
             self.book.touch(line.clone());
             self.send_all(json!({ "type": "cloudSessions", "reqId": "live", "sessions": [line] }));
         }
@@ -1787,6 +1803,7 @@ impl Hub {
         (s.gen, s.pid, s.stdin, s.kill, s.born, s.spawned_at) = (o.gen, o.pid, o.stdin, o.kill, o.born, o.spawned_at);
         (s.saw_init, s.resumed, s.up, s.stderr, s.relay) = (o.saw_init, o.resumed, o.up, o.stderr, o.relay);
         (s.sign_in, s.stamp, s.waits, s.tasks, s.timers) = (o.sign_in, o.stamp, o.waits, o.tasks, o.timers);
+        s.account = o.account;
         s.jobs = o.jobs;
         (s.ctrl_pending, s.rc_on, s.rc_rearm) = (o.ctrl_pending, o.rc_on.or(s.rc_on.take()), o.rc_rearm);
         s.started = true;
@@ -2060,6 +2077,7 @@ impl Hub {
             s.gen = gen;
             s.started = true;
             s.saw_init = false;
+            s.account = self.accounts.current(&s.agent);
             s.stdin = Some(input);
             s.kill = Some(kill);
             let (tx, tab) = (self.tx.clone(), id.to_owned());
@@ -2143,6 +2161,7 @@ impl Hub {
         s.born = s.pid.and_then(warm::born);
         s.spawned_at = now_ms();
         s.sign_in = warm::sign_in();
+        s.account = self.accounts.current("claude");
         s.stamp = 0;
         s.relay = relay;
         s.saw_init = false;
@@ -2281,6 +2300,8 @@ impl Hub {
         self.live_dirty = true;
         // Not up: it starts now (or comes from another chat), and the prompt goes to it.
         if s.stdin.is_none() && s.started && s.agent == "claude" { self.wake(id); }
+        // Claude and Grok read their sign-in when they start.
+        else if s.stdin.is_some() && !s.running && self.accounts.another(s) { self.respawn(id); }
         let Some(s) = self.sessions.get_mut(id) else { return };
         if s.stdin.is_none() && !s.blocked {
             self.send(json!({ "type": "error", "id": id, "message": "No active session. Start one first." }));
@@ -3049,12 +3070,14 @@ impl Hub {
         if self.limits.due_soon(now_ms()) { self.look_at_limits(); }
     }
 
-    fn look_at_limits(&self) {
+    fn look_at_limits(&mut self) {
         let (tx, state) = (self.tx.clone(), self.opts.state.clone());
+        self.accounts.asking();
         tokio::spawn(async move { let _ = tx.send(Ev::Limits(limits::look(&state).await)); });
     }
 
     fn hear_limits(&mut self, agent: &str, said: limits::Said) {
+        if let limits::Said::Windows(w) = &said { self.accounts.logins.hear(agent, w, now_ms()); }
         if let Some(frame) = self.limits.hear(agent, said) { self.send_all(frame); }
         self.limit_ends(agent);
     }
@@ -3064,7 +3087,7 @@ impl Hub {
         if self.limits.due_soon(now_ms()) { self.look_at_limits(); }
     }
 
-    fn auth_login(&mut self, id: &str, grok: bool) {
+    fn auth_login(&mut self, id: &str, agent: &str, fresh: bool) {
         // Another chat's sign-in is in progress: tell it before taking over, or its card waits.
         if let Some(old) = self.auth.take() {
             if old.id != id {
@@ -3079,15 +3102,25 @@ impl Hub {
         self.next_gen += 1;
         let (kill_tx, mut kill_rx) = oneshot::channel::<()>();
         let (in_tx, mut in_rx) = mpsc::unbounded_channel::<String>();
-        self.auth = Some(Auth { gen, id: id.to_owned(), grok, kill: Some(kill_tx), stdin: in_tx });
-        let (tx, state) = (self.tx.clone(), self.opts.state.clone());
+        self.auth = Some(Auth { gen, id: id.to_owned(), agent: agent.to_owned(), fresh, kill: Some(kill_tx), stdin: in_tx });
+        // The account in use keeps its files: this sign-in gets a folder of its own.
+        let room = match fresh.then(|| self.accounts.logins.room()).transpose() {
+            Ok(room) => room,
+            Err(e) => return self.auth_failed(format!("Failed to start login: {e}")),
+        };
+        let (tx, state, agent) = (self.tx.clone(), self.opts.state.clone(), agent.to_owned());
         tokio::spawn(async move {
             // Grok's CLI may still need installing; a cancel meanwhile ends the wait.
-            let cmd = if grok {
+            let cmd = if agent == "grok" {
                 tokio::select! {
                     c = acp::grok_login(&state) => c.map_err(|e| format!("{e:#}")),
                     _ = &mut kill_rx => { let _ = tx.send(Ev::AuthExit(gen, Some(-9))); return; }
                 }
+            } else if agent == "codex" {
+                let mut cmd = Command::new(crate::codex::binary().unwrap_or_else(|| "codex".into()));
+                cmd.arg("login").current_dir(home());
+                crate::briefing::apply_env(&mut cmd);
+                Ok(cmd)
             } else {
                 let mut cmd = Command::new("claude");
                 cmd.args(["auth", "login", "--claudeai"]).current_dir(home());
@@ -3095,6 +3128,10 @@ impl Hub {
                 Ok(cmd)
             };
             let child = cmd.and_then(|mut cmd| {
+                if let Some(room) = &room {
+                    for name in ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"] { cmd.env(name, room); }
+                    for name in ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "XAI_API_KEY"] { cmd.env_remove(name); }
+                }
                 cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
                 cmd.spawn().map_err(|e| format!("Failed to start login: {e}"))
             });
@@ -3131,8 +3168,8 @@ impl Hub {
 
     fn auth_output(&mut self, text: String) {
         self.auth_buf.push_str(&text);
-        let Some((id, grok)) = self.auth.as_ref().map(|a| (a.id.clone(), a.grok)) else { return };
-        if grok {
+        let Some((id, agent)) = self.auth.as_ref().map(|a| (a.id.clone(), a.agent.clone())) else { return };
+        if agent == "grok" {
             // The link already carries the code; the card shows it so the user can match it.
             if !self.auth_url_sent {
                 if let Some((url, code)) = acp::device_link(&self.auth_buf) {
@@ -3146,7 +3183,11 @@ impl Hub {
             if let Some(url) = self.auth_buf.split_whitespace().find(|w| w.starts_with("http") && w.contains("oauth")) {
                 self.auth_url_sent = true;
                 let url = url.to_owned();
-                self.send(json!({ "type": "authUrl", "id": id, "url": url }));
+                let mut frame = json!({ "type": "authUrl", "id": id, "url": url });
+                // The page it ends on is in the sandbox: the app asks for its address.
+                if agent == "codex" || self.auth.as_ref().is_some_and(|a| a.fresh) { frame["paste"] = json!(true); }
+                if self.auth.as_ref().is_some_and(|a| a.fresh) { frame["own"] = json!(true); }
+                self.send(frame);
             }
         }
         // A code the CLI can't read gets "Invalid code" and a silent wait: end it and say why.
@@ -3159,9 +3200,15 @@ impl Hub {
     }
 
     fn auth_exit(&mut self, code: Option<i32>) {
-        let Some(Auth { id, grok, .. }) = self.auth.take() else { return };
-        let ok = code == Some(0);
-        if ok { self.new_account(if grok { "grok" } else { "claude" }); }
+        let Some(Auth { id, agent, fresh, .. }) = self.auth.take() else { return };
+        let (ok, grok) = (code == Some(0), agent == "grok");
+        if ok && fresh {
+            let done = self.account_added(&agent);
+            let message = done.as_ref().err().cloned().unwrap_or_else(|| if grok { "Signed in.".into() } else { String::new() });
+            self.send(json!({ "type": "authDone", "id": id, "ok": done.is_ok(), "message": message }));
+            return;
+        }
+        if ok { self.tick_accounts(); self.new_account(&agent); }
         if grok {
             // Same as a saved key: an idle Grok process restarts with the new sign-in.
             if ok && self.sessions.get(&id).is_some_and(|s| s.agent == "grok" && !s.running) {
@@ -3206,6 +3253,7 @@ impl Hub {
         self.uploads.sweep();
         self.tick_bots();
         self.tick_inbox();
+        self.tick_accounts();
         self.tick_later();
         self.tick_watch();
         self.upkeep();
