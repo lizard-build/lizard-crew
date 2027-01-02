@@ -51,7 +51,7 @@ export default async function sections({ step, evaluate, waitFor, screenshot, sl
       await screenshot("list");
       await menu();
     }
-    const r = await evaluate(`(() => { const rail = document.getElementById("rail"), b = [...rail.querySelectorAll("button")], box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); };
+    const r = await evaluate(`(() => { const rail = document.getElementById("rail"), b = [...rail.querySelectorAll("[data-go]")], box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); };
       return { names: b.map((x) => x.getAttribute("aria-label")), current: b.filter((x) => x.getAttribute("aria-current")).map((x) => x.dataset.go), rail: box(rail), boxes: b.map(box), head: document.querySelector(".chat-menu-title").innerText,
         shown: b.every((x) => x.getClientRects().length), foot: ${shown(`document.getElementById("settings-btn")`)}, tops: new Set(b.map((x) => Math.round(x.getBoundingClientRect().top))).size }; })()`);
     await screenshot("chats");

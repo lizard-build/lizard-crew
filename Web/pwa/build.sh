@@ -62,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/bar.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js" "$WEB/pwa/dictation.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/limits.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/bar.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js" "$WEB/pwa/dictation.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -129,8 +129,9 @@ sedi '/^  function renderSettingsConnection() {$/,/^  }$/d
   }
   s/^        hostVersion = msg.version || 0;$/        hostVersion = msg.version || 0; botHostReady(msg);/
   s/^      case "ownModels": case/      case "agentAccounts": botTakeAccounts(msg); break;\
+      case "limits": botLimitsHear(msg); break;\
       case "ownModels": case/' "$PANEL_JS"
-for hook in '  function renderSettings() { botRenderSettings(); }' 'settingsTab = botSettingsStart();' 'hostVersion = msg.version || 0; botHostReady(msg);' 'case "agentAccounts": botTakeAccounts(msg); break;'; do
+for hook in '  function renderSettings() { botRenderSettings(); }' 'settingsTab = botSettingsStart();' 'hostVersion = msg.version || 0; botHostReady(msg);' 'case "agentAccounts": botTakeAccounts(msg); break;' 'case "limits": botLimitsHear(msg); break;'; do
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing settings hook $hook" >&2; exit 1; }
 done
 [ "$(grep -acF 'botFileAbout(agent, cfgKey)' "$PANEL_JS")" = 2 ] && ! grep -qaE 'settings-filepick"|renderSettingsConnection|in the cloud sandbox"' "$PANEL_JS" || { echo "build.sh: the settings patch did not apply" >&2; exit 1; }
@@ -159,8 +160,8 @@ for hook in 'return botEfforts(chat);' 'return botEffortTip(chat);' 'efforts: Ar
 done
 [ "$(grep -acE '^    botFitEffort\(chat\);$' "$PANEL_JS")" = 2 ] || { echo "Missing botFitEffort" >&2; exit 1; }
 # A panel that opens later gets the last list too, as Claude's models.
-sedi 's/if (\["ready", "agentReady", "models", "planUsage"\]/if (["ready", "agentReady", "models", "ownModels", "planUsage"]/' "$OUT/src/session-runtime.js"
-grep -qF '"models", "ownModels", "planUsage"]' "$OUT/src/session-runtime.js" || { echo "Missing own-models hook in session-runtime.js" >&2; exit 1; }
+sedi 's/if (\["ready", "agentReady", "models", "planUsage"\]/if (["ready", "agentReady", "models", "ownModels", "planUsage", "limits"]/' "$OUT/src/session-runtime.js"
+grep -qF '"models", "ownModels", "planUsage", "limits"]' "$OUT/src/session-runtime.js" || { echo "Missing own-models hook in session-runtime.js" >&2; exit 1; }
 # Grok's, Gemini's and Pi's marks: Lobe Icons 1.107.0 (lobehub/lobe-icons, MIT), mono, as Studio's Claude and ChatGPT.
 sedi 's/^  const HARNESS_MARKS = {$/  const HARNESS_MARKS = {\
     pi: `<path d="M1 1h16.5v11H12v5.5H6.5V23H1V1zm5.5 5.5V12H12V6.5H6.5z"\/><path d="M17.5 12H23v11h-5.5V12z"\/>`,\
@@ -601,8 +602,8 @@ STARTUP="$OUT/src/panel/startup.js"
 # mounted its own chats, then restore any input before the host connects.
 sedi 's/^    shellReady() {$/    shellReady() { if (screen.querySelector("#first-chat")) return;/' "$STARTUP"
 grep -qF 'if (screen.querySelector("#first-chat")) return;' "$STARTUP"
-sedi 's/^          els.root.inert = false;$/          els.root.inert = false; restoreFirstView(); botSectionsStart();/' "$PANEL_JS"
-grep -qF 'els.root.inert = false; restoreFirstView(); botSectionsStart();' "$PANEL_JS"
+sedi 's/^          els.root.inert = false;$/          els.root.inert = false; restoreFirstView(); botSectionsStart(); botLimitsStart();/' "$PANEL_JS"
+grep -qF 'els.root.inert = false; restoreFirstView(); botSectionsStart(); botLimitsStart();' "$PANEL_JS"
 # The sections (Web/pwa/sections.inc.js): each knows its last open chat, a chat opened from
 # elsewhere brings its section, and what the panel closes or swaps by itself does not. The next
 # new chat goes by the last one of the user's own, not by a bot's agent.

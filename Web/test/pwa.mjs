@@ -33,6 +33,8 @@
 //              with --width 390
 //   sections  the rail, Kanban, Files as a page, and Bots beside Chats (sections.mjs); a phone with
 //             --width 390
+//   limits  the gauge over Settings and its panel (limits.mjs); a phone with --width 390 (also at
+//           the end of sections)
 //   bots    a bot from its window to its routines, memory, skills, groups and past (bots-page.mjs);
 //           a phone with --width 390
 //   bar     the line over the composer (bar.mjs): the branch, the changes, agents and commands in
@@ -57,6 +59,8 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { join, extname, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+
+import * as limits from "./limits.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
@@ -227,6 +231,7 @@ if (["harness", "firstrun", "newchat"].includes(scenario)) {
   for (const agent of ["grok", "gemini"]) writeFileSync(join(home, ".local/bin", agent),
     '#!/bin/sh\nexec node "' + join(ROOT, "Web/test/fake-acp.mjs") + '" ' + agent + ' "$@"\n', { mode: 0o755 });
 }
+if (["limits", "sections"].includes(scenario)) limits.signIn(home, agentEnv);
 // The computer that falls asleep: Lizard's key for the pause, and a curl that writes down what the
 // host asks Lizard for (and fails while $HOME/no-pause is there).
 const curlLog = join(home, "curl.log");
@@ -550,7 +555,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "pull", "dictation", "own", "ownmodal", "usage", "settings", "asks", "sections", "bots"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "pull", "dictation", "own", "ownmodal", "usage", "settings", "asks", "sections", "limits", "bots"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -914,6 +919,11 @@ const scenarios = {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
     await step("opens on the chat", async () => { await waitFor(opened, 20000); });
     await sections.default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk: DESK, reload, opened });
+    await scenarios.limits();
+  },
+  async limits() {
+    const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
+    await limits.default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk: DESK, reload, opened });
   },
   async bots() {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
@@ -1213,7 +1223,7 @@ const scenarios = {
         const r = b.getBoundingClientRect();
         return !b.disabled && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
       }).map(b => b.getAttribute("aria-label") || b.textContent).join("/")`);
-      if (buttons !== "Bots/Chats/Kanban/Files/Settings/New chat") throw Error("Clickable buttons: " + buttons);
+      if (buttons !== "Bots/Chats/Kanban/Files/Limits/Settings/New chat") throw Error("Clickable buttons: " + buttons);
       await screenshot("long-history");
     });
     await step("overlap previous volume reads with a fresh check of both workspaces", async () => {

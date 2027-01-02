@@ -41,7 +41,7 @@ class Host {
     return app; }
   notes(f = () => true) { return existsSync(this.log) ? readFileSync(this.log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter(f) : []; }
   // Chats' processes: not the throwaway ones that list a folder's commands (plan mode, "hi").
-  starts() { const hi = new Set(this.notes((n) => n.prompt === "hi").map((n) => n.pid)); return this.notes((n) => n.start && !(n.mode === "plan" && !n.effort) && !hi.has(n.pid)); }
+  starts() { const hi = new Set(this.notes((n) => n.prompt === "hi").map((n) => n.pid)); return this.notes((n) => n.start && !n.asks && !(n.mode === "plan" && !n.effort) && !hi.has(n.pid)); }
   prompts(text) { return this.notes((n) => n.prompt === text); }
   // The start of the process that got a prompt. Not the last start: that may be the next spare.
   took(text) { const { pid } = this.prompts(text)[0]; return this.starts().find((n) => n.pid === pid); }

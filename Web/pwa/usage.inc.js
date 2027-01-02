@@ -42,7 +42,7 @@
     const cells = [{ label: "Context", pct: known ? botUsePct((used / limit) * 100) : null,
       note: known ? botUseTokens(used) + " of " + botUseTokens(limit) : "Awaiting usage" }];
     // The plan is the account's, and which account depends on the agent. A model of the user's own
-    // has no account and no limits, and Grok and Gemini do not tell theirs.
+    // has no account and no limits. Grok's are in the gauge over Settings (limits.inc.js).
     if (!chat || (!customModel(chat.model) && !botAcp(chat.harness))) {
       const codex = !!chat && chat.harness === "codex";
       // A window past its reset no longer means anything.
