@@ -71,6 +71,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.protocolVersion, 1);
     const meta = agent === "grok" ? { modelState: { currentModelId: "grok-main", availableModels: MODELS } } : undefined;
     send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, _meta: meta } });
+  } else if (method === "_x.ai/billing") {
+    const usage = process.env.HOME + "/usage.json";
+    send({ id, result: { config: existsSync(usage) ? JSON.parse(readFileSync(usage)).grok : {} } });
   } else if (method === "authenticate") {
     assert.equal(params.methodId, "gemini-api-key");
     authenticated = true;

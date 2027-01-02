@@ -34,6 +34,8 @@
 //   sections  the rail, Kanban, Files as a page, and Bots beside Chats (sections.mjs); a phone with
 //             --width 390
 //   list    the chat list's groups, Done and Snooze (list.mjs); a phone with --width 390
+//   limits  the gauge over Settings and its panel (limits.mjs); a phone with --width 390 (also at
+//           the end of sections)
 //   bots    a bot from its window to its routines, memory, skills, groups and past (bots-page.mjs);
 //           a phone with --width 390
 //   bar     the line over the composer (bar.mjs): the branch, the changes, agents and commands in
@@ -58,6 +60,8 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { join, extname, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+
+import * as limits from "./limits.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
@@ -229,6 +233,7 @@ if (["harness", "firstrun", "newchat", "handoff"].includes(scenario)) {
   for (const agent of ["grok", "gemini"]) writeFileSync(join(home, ".local/bin", agent),
     '#!/bin/sh\nexec node "' + join(ROOT, "Web/test/fake-acp.mjs") + '" ' + agent + ' "$@"\n', { mode: 0o755 });
 }
+if (["limits", "sections"].includes(scenario)) limits.signIn(home, agentEnv);
 // The computer that falls asleep: Lizard's key for the pause, and a curl that writes down what the
 // host asks Lizard for (and fails while $HOME/no-pause is there).
 const curlLog = join(home, "curl.log");
@@ -552,7 +557,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "pull", "dictation", "own", "ownmodal", "usage", "settings", "asks", "sections", "list", "handoff", "bots"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "pull", "dictation", "own", "ownmodal", "usage", "settings", "asks", "sections", "list", "handoff", "limits", "bots"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -916,6 +921,11 @@ const scenarios = {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
     await step("opens on the chat", async () => { await waitFor(opened, 20000); });
     await sections.default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk: DESK, reload, opened });
+    await scenarios.limits();
+  },
+  async limits() {
+    const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
+    await limits.default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk: DESK, reload, opened });
   },
   async list() {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
@@ -1225,7 +1235,7 @@ const scenarios = {
         const r = b.getBoundingClientRect();
         return !b.disabled && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
       }).map(b => b.getAttribute("aria-label") || b.textContent).join("/")`);
-      if (buttons !== "Bots/Chats/Kanban/Files/Settings/New chat") throw Error("Clickable buttons: " + buttons);
+      if (buttons !== "Bots/Chats/Kanban/Files/Limits/Settings/New chat") throw Error("Clickable buttons: " + buttons);
       await screenshot("long-history");
     });
     await step("overlap previous volume reads with a fresh check of both workspaces", async () => {
@@ -2429,6 +2439,63 @@ const scenarios = {
       await evaluate(`(() => { const i = document.querySelector(".chat-menu-rename-input"); i.value = "Renamed on the computer"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
       await waitFor(`[...document.querySelectorAll(".chat-menu-row-title")].some((t) => t.textContent === "Renamed on the computer")`, 3000);
       return JSON.stringify(m);
+    });
+    await step("a press on the chat's name renames it, and nothing else opens", async () => {
+      const name = `document.querySelector(".chat-tab.active .tab-label")?.textContent`, field = `document.querySelector(".bot-naming input")`;
+      const listed = (title) => `[...document.querySelectorAll(".chat-menu-row-title")].some((t) => t.textContent === ${JSON.stringify(title)})`;
+      const kept = () => evaluate(`new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => { const t = d.rkChatV2.tabs.find((t) => t.id === document.querySelector(".chat-tab.active").dataset.tabId); r([t.title, !!t.titleEdited]); }))`);
+      const press = async (sel) => {
+        const at = await evaluate(`(() => { const r = ${sel}.getBoundingClientRect(); return { x: Math.round(r.left + Math.min(60, r.width / 2)), y: Math.round(r.top + r.height / 2) }; })()`);
+        await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+        // Studio's card came after 350 ms under the pointer.
+        await sleep(500);
+        if (await evaluate(`!!document.querySelector(".chat-tab-tip")`)) throw new Error("a card opened under the pointer");
+        for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+      };
+      const tab = `document.querySelector(".chat-tab.active")`, place = (sel) => evaluate(`(() => { const r = ${sel}.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })()`);
+      const row = (title) => `[...document.querySelectorAll(".chat-menu-item")].find((r) => r.textContent.includes(${JSON.stringify(title)}))`;
+      // A chat with a name of its own, which the user has not given.
+      const first = "Old chat from the Mac";
+      await evaluate(row(first) + ".click()");
+      await waitFor(`${name} === ${JSON.stringify(first)}`, 5000);
+      await sleep(1500); // saved
+      const before = await kept(), shut = await place(tab);
+      if (before[0] !== first || before[1]) throw new Error("the chat to rename is " + before);
+      await press(tab);
+      await waitFor(`document.activeElement === ${field}`, 3000);
+      const open = await evaluate(`(() => { const i = ${field}; return { value: i.value, all: i.selectionStart === 0 && i.selectionEnd === i.value.length, tip: !!document.querySelector(".chat-tab-tip, .tab-bookmark-picker") }; })()`), at = await place(`document.querySelector(".bot-naming label")`);
+      await screenshot("desk-name");
+      if (open.value !== first || !open.all || open.tip || at.some((n, i) => Math.abs(n - shut[i]) > 3)) throw new Error(JSON.stringify({ first, open, shut, at }));
+      // Away without a change: the chat's own name stays its own, not one the user gave.
+      await press(`document.querySelector(".chat-messages:not(.hidden)")`);
+      await waitFor(`!${field}`, 3000);
+      await sleep(1500);
+      const same = await kept();
+      if (same.join() !== before.join()) throw new Error(`a press alone made ${before} into ${same}`);
+      // Escape leaves the name; Enter gives it, here and in the list, and the cursor goes to the composer.
+      await press(tab);
+      await waitFor(`document.activeElement === ${field}`, 3000);
+      // A long name ends before the button on the right, and the line keeps its height.
+      await type("a name that is far too long for the line ".repeat(8).slice(0, 199));
+      const long = await place(`document.querySelector(".bot-naming label")`), hat = await place(`document.querySelector(".chat-subbar .desk-hat")`);
+      await screenshot("desk-name-long");
+      if (long[3] !== at[3] || long[0] + long[2] > W || hat[2] && long[0] + long[2] > hat[0]) throw new Error(JSON.stringify({ long, hat }));
+      await key("Escape");
+      await waitFor(`!${field}`, 3000);
+      if (await evaluate(name) !== first) throw new Error("Escape renamed the chat");
+      await press(tab);
+      await waitFor(`document.activeElement === ${field}`, 3000);
+      await type("Named from the top");
+      await key("Enter");
+      await waitFor(`${name} === "Named from the top" && ${listed("Named from the top")}`, 3000);
+      if (await evaluate(`document.activeElement?.id`) !== "composer-input") throw new Error("the cursor is not in the composer");
+      // A press on another chat keeps the new name and opens that chat.
+      await press(tab);
+      await waitFor(`document.activeElement === ${field}`, 3000);
+      await type(first);
+      await press(row("Renamed on the computer"));
+      await waitFor(`${name} === "Renamed on the computer" && ${listed(first)} && !${field}`, 5000);
+      return JSON.stringify({ first, at });
     });
     await step("a video fits the viewer whole, in its middle; the loading ring sits in the middle", async () => {
       await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)");

@@ -89,7 +89,7 @@ const MODELS = [
   { id: "hidden-x", hidden: true },
 ];
 
-const LIMITS = { limitId: "codex", primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1700000999 }, planType: "plus" };
+const LIMITS = { limitId: "codex", primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: Number(process.env.FAKE_CODEX_RESET || 1700000999) }, planType: "plus" };
 
 async function playTurn(t, turn, text) {
   const threadId = t.id, turnId = turn.id;
