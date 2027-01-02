@@ -8,7 +8,7 @@
 use crate::mcp::op_timeout_ms;
 use crate::warm::{self, Spec};
 use crate::wire::{self, Frame, Outbox, Pack};
-use crate::{acp, transcript};
+use crate::{acp, limits, transcript};
 use crate::util::{home, now_ms, obj, read_json, same_secret, str_of, string_of, write_private};
 use crate::log;
 
@@ -76,6 +76,8 @@ enum Ev {
     /// The login could not start (no CLI, a failed install).
     AuthFailed(u64, String),
     ModelsDone(Result<Value, String>),
+    /// What the agents said of their plans (limits.rs).
+    Limits(Vec<(&'static str, limits::Said)>),
     /// The user's own models changed (own_models.rs): for every app.
     OwnModels(Value),
     /// A control request we sent claude (Remote Control) got no answer in time.
@@ -306,6 +308,7 @@ struct Auth {
 
 struct Hub {
     own_models: crate::own_models::OwnModels,
+    limits: limits::Limits,
     bots: Bots,
     opts: Options,
     tx: Tx,
@@ -522,6 +525,7 @@ pub async fn serve(opts: Options) -> Result<()> {
     crate::bots::cloud::write_wake(&opts.state, opts.port);
     let hub = Hub {
         own_models,
+        limits: limits::Limits::open(&opts.state),
         bots: Bots::open(&opts.state),
         exe,
         opts,
@@ -715,7 +719,10 @@ impl Hub {
                         log!("client {conn} gone, {} left", self.clients.len());
                     }
                 }
-                Ev::Claude { id, gen, line } => self.claude_line(&self.owner(gen, id), gen, line),
+                Ev::Claude { id, gen, line } => {
+                    if str_of(&line, "type") == Some("rate_limit_event") { self.hear_limits("claude", limits::of_reply(&line)); }
+                    self.claude_line(&self.owner(gen, id), gen, line);
+                }
                 Ev::Stderr { id, gen, text } => {
                     let id = self.owner(gen, id);
                     if let Some(s) = self.sessions.get_mut(&id).filter(|s| s.gen == gen) {
@@ -769,6 +776,11 @@ impl Hub {
                             if quiet { self.read_here(&id, at); }
                         }
                     }
+                    match str_of(&frame, "type") {
+                        Some("planUsage") if frame.get("error").is_none() => self.hear_limits("codex", limits::of_plan_usage(&frame)),
+                        Some("authDone") if frame["ok"] == true => self.new_account("codex"),
+                        _ => {}
+                    }
                     self.codex_moved = true;
                     let asked = frame.get("requestId").filter(|_| matches!(str_of(&frame, "type"), Some("transcript" | "rewindResult" | "promptResult")))
                         .and_then(|r| self.codex_asks.remove(&r.to_string()));
@@ -788,6 +800,11 @@ impl Hub {
                 Ev::AuthExit(gen, code) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_exit(code) },
                 Ev::AuthFailed(gen, message) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_failed(message) },
                 Ev::OwnModels(frame) => self.send_all(frame),
+                Ev::Limits(said) => {
+                    self.limits.looked();
+                    if said.contains(&("codex", limits::Said::Nothing)) { self.codex.handle(&json!({ "type": "planUsage", "agent": "codex" })); }
+                    for (agent, said) in said { self.hear_limits(agent, said); }
+                }
                 Ev::Bots(ev) => self.bot_event(ev),
                 // The next new chat starts on it, and it may know new models. The others hold no
                 // spare and say their models when the menu opens.
@@ -1197,7 +1214,9 @@ impl Hub {
                 self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": shared,
                     "previewRanges": true, "searchIndex": true, "chatStates": true, "chatWake": true, "tidy": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
+                self.send_limits();
             }
+            "limits" => self.send_limits(),
             // Dictation: how soon the device heard and where its speech files came from, how its
             // microphone did, how a recording ended. No words.
             "speechReady" => {
@@ -2987,6 +3006,28 @@ impl Hub {
         });
     }
 
+    // ---- the plans' limits (limits.rs) ---------------------------------------------------------
+
+    /// The last numbers now, and newer ones to every app as the agents tell them.
+    fn send_limits(&mut self) {
+        self.send(self.limits.frame());
+        if self.limits.due_soon(now_ms()) { self.look_at_limits(); }
+    }
+
+    fn look_at_limits(&self) {
+        let (tx, state) = (self.tx.clone(), self.opts.state.clone());
+        tokio::spawn(async move { let _ = tx.send(Ev::Limits(limits::look(&state).await)); });
+    }
+
+    fn hear_limits(&mut self, agent: &str, said: limits::Said) {
+        if let Some(frame) = self.limits.hear(agent, said) { self.send_all(frame); }
+    }
+
+    fn new_account(&mut self, agent: &str) {
+        self.limits.forget(agent);
+        if self.limits.due_soon(now_ms()) { self.look_at_limits(); }
+    }
+
     fn auth_login(&mut self, id: &str, grok: bool) {
         // Another chat's sign-in is in progress: tell it before taking over, or its card waits.
         if let Some(old) = self.auth.take() {
@@ -3084,6 +3125,7 @@ impl Hub {
     fn auth_exit(&mut self, code: Option<i32>) {
         let Some(Auth { id, grok, .. }) = self.auth.take() else { return };
         let ok = code == Some(0);
+        if ok { self.new_account(if grok { "grok" } else { "claude" }); }
         if grok {
             // Same as a saved key: an idle Grok process restarts with the new sign-in.
             if ok && self.sessions.get(&id).is_some_and(|s| s.agent == "grok" && !s.running) {
@@ -3129,6 +3171,7 @@ impl Hub {
         self.tick_bots();
         self.upkeep();
         self.end_incognito();
+        if self.clients.values().any(|c| !c.hidden) && self.limits.due(now, self.last_activity) { self.look_at_limits(); }
         if now.saturating_sub(self.lifetime_at) > 3_600_000 {
             self.lifetime_at = now;
             let cfg = self.config();
@@ -3249,31 +3292,39 @@ fn which(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|p| p.join(name)).find(|p| p.is_file()))
 }
 
-async fn probe_models(cwd: PathBuf) -> Result<Value, String> {
+/// How far a throwaway claude got without an answer.
+pub enum NoAnswer { Start, Ask, Ended }
+
+/// Asks a throwaway claude one thing: no chat, no model turn. Its whole answer, an error too.
+pub async fn ask_claude(cwd: PathBuf, request: Value) -> Result<Value, NoAnswer> {
     let mut cmd = Command::new("claude");
     cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--no-session-persistence", "--strict-mcp-config", "--mcp-config", r#"{"mcpServers":{}}"#,
                "--settings", r#"{"disableAllHooks":true}"#]).current_dir(cwd);
     crate::briefing::apply_env(&mut cmd);
-    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()
-        .map_err(|_| "Couldn’t start Claude Code to load models.".to_owned())?;
-    let mut stdin = child.stdin.take().ok_or("Couldn’t request the Claude Code model list. Try again.")?;
-    let req = json!({ "type": "control_request", "request_id": "model-catalog", "request": { "subtype": "initialize" } });
-    stdin.write_all((req.to_string() + "\n").as_bytes()).await.map_err(|_| "Couldn’t request the Claude Code model list. Try again.".to_owned())?;
-    let mut lines = BufReader::new(child.stdout.take().ok_or("Couldn’t start Claude Code to load models.")?).lines();
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().map_err(|_| NoAnswer::Start)?;
+    let mut stdin = child.stdin.take().ok_or(NoAnswer::Ask)?;
+    let req = json!({ "type": "control_request", "request_id": "ask", "request": request });
+    stdin.write_all((req.to_string() + "\n").as_bytes()).await.map_err(|_| NoAnswer::Ask)?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or(NoAnswer::Start)?).lines();
     while let Ok(Some(line)) = lines.next_line().await {
-        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-        if str_of(&v, "type") != Some("control_response") || v.pointer("/response/request_id").and_then(Value::as_str) != Some("model-catalog") {
-            continue;
+        let Ok(mut v) = serde_json::from_str::<Value>(&line) else { continue };
+        if str_of(&v, "type") == Some("control_response") && v["response"]["request_id"] == "ask" {
+            let _ = child.kill().await;
+            return Ok(v["response"].take());
         }
-        let _ = child.kill().await;
-        let fail = || "Claude Code did not return a model list. Update Claude Code and try again.".to_owned();
-        if v.pointer("/response/subtype").and_then(Value::as_str) != Some("success") {
-            return Err(fail());
-        }
-        return models_frame(v.pointer("/response/response").unwrap_or(&Value::Null)).ok_or_else(fail);
     }
-    Err("Claude Code stopped before returning its model list. Try again.".into())
+    Err(NoAnswer::Ended)
+}
+
+async fn probe_models(cwd: PathBuf) -> Result<Value, String> {
+    let answer = ask_claude(cwd, json!({ "subtype": "initialize" })).await.map_err(|e| match e {
+        NoAnswer::Start => "Couldn’t start Claude Code to load models.",
+        NoAnswer::Ask => "Couldn’t request the Claude Code model list. Try again.",
+        NoAnswer::Ended => "Claude Code stopped before returning its model list. Try again.",
+    })?;
+    Some(&answer["response"]).filter(|_| answer["subtype"] == "success").and_then(models_frame)
+        .ok_or_else(|| "Claude Code did not return a model list. Update Claude Code and try again.".to_owned())
 }
 
 /// Models out before the installed Claude Code lists them: (id, label, alias row they go above).
