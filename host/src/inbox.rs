@@ -128,12 +128,15 @@ impl Hub {
     /// The new agent's first turn began: its conversation takes the old one's place in the list.
     pub(super) fn after_inbox(&mut self) {
         if self.inbox.owed.is_empty() { return; }
-        let begun: Vec<(String, String)> = self.inbox.owed.iter().filter_map(|(id, (from, _))| {
-            let sid = self.codex_router.begun(id).or_else(|| self.sessions.get(id).filter(|s| s.saw_init).and_then(|s| s.session_id.clone()))?;
-            (from["sessionId"] != json!(sid)).then(|| (id.clone(), sid))
+        let begun: Vec<(String, String, String)> = self.inbox.owed.iter().filter_map(|(id, (from, _))| {
+            let (sid, agent) = match self.codex_router.begun(id) {
+                Some(sid) => (sid, "codex".to_owned()),
+                None => self.sessions.get(id).filter(|s| s.saw_init).and_then(|s| Some((s.session_id.clone()?, s.agent.clone())))?,
+            };
+            (from["sessionId"] != json!(sid)).then(|| (id.clone(), sid, agent))
         }).collect();
-        for (id, sid) in begun {
-            if let Some((from, _)) = self.inbox.owed.remove(&id) { self.book.take_over(&sid, from); }
+        for (id, sid, agent) in begun {
+            if let Some((from, _)) = self.inbox.owed.remove(&id) { self.book.take_over(&sid, &agent, from); }
         }
     }
 

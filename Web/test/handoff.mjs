@@ -46,7 +46,8 @@ export default async function handoff({ step, evaluate, waitFor, screenshot, sle
     await closeSheet();
     await waitFor(back ? `!${field}.startsWith("Continue with")` : `${field} === ${JSON.stringify("Continue with " + agent)}`);
   };
-  const titles = () => evaluate(`window.__botChatTitles().map((c) => c.title)`);
+  // Without "hi": a claude the host starts for a folder's commands, whose stand-in keeps that word.
+  const titles = () => evaluate(`window.__botChatTitles().map((c) => c.title).filter((t) => t !== "hi")`);
   const lines = (file) => { try { return readFileSync(join(state, file), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
   const toChatGPT = () => lines("codex.log").filter((m) => m.method === "turn/start").map((m) => m.params.input.find((p) => p.type === "text").text);
   const toClaude = () => lines("claude.log").filter((m) => "prompt" in m).map((m) => m.prompt);
