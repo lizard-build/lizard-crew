@@ -87,12 +87,12 @@ export default async function pull({ step, evaluate, waitFor, screenshot, sleep,
   });
   await step("pull: the panel has the pull request and every check, each a link", async () => {
     await panel(true);
-    await waitFor(`${rows}.length >= 4`, 3000);
+    await waitFor(`${rows}.length >= 5`, 3000);
     const r = await evaluate(rows), head = await evaluate(`(() => { const t = document.getElementById("tasks-drawer-title"); return t.textContent + " " + (t.dataset.of || ""); })()`);
     await screenshot("3-panel");
-    const want = ["#7 | Cut the header to one line | Open", "build | 4m 12s", "host | 2m 30s", "web | 12m of about 21m"];
-    if (JSON.stringify(r.slice(0, 4)) !== JSON.stringify(want)) throw new Error(JSON.stringify(r));
-    if (r.length !== (desk ? 4 : 5) || !desk && !/^Changes \| \+\d/.test(r[4])) throw new Error("the changed lines: " + JSON.stringify(r));
+    const want = ["#7 | Cut the header to one line | Open", "Auto-fix checks and reviews", "build | 4m 12s", "host | 2m 30s", "web | 12m of about 21m"];
+    if (JSON.stringify(r.slice(0, 5)) !== JSON.stringify(want)) throw new Error(JSON.stringify(r));
+    if (r.length !== (desk ? 5 : 6) || !desk && !/^Changes \| \+\d/.test(r[5])) throw new Error("the changed lines: " + JSON.stringify(r));
     if (head !== "site fix/header") throw new Error(head);
     const links = await evaluate(`[...document.querySelectorAll("#tasks-drawer-body a.bot-pull-row")].map((a) => a.href)`);
     if (links[0] !== "https://github.com/acme/site/pull/7" || !links[3].endsWith("/job/web")) throw new Error(JSON.stringify(links));
@@ -110,6 +110,37 @@ export default async function pull({ step, evaluate, waitFor, screenshot, sleep,
     await screenshot("4-failed-panel");
     await panel(false);
     return asked().length - before + " questions";
+  });
+  await step("pull: a switch in the panel has the chat fix what fails by itself", async () => {
+    const sw = `document.querySelector("#tasks-drawer-body .bot-pull-watch")`, on = `${sw}?.getAttribute("aria-checked") === "true"`, mine = `[...document.querySelectorAll(".chat-menu-item")].some((r) => r.querySelector(".bot-row-watch"))`;
+    const bubbles = () => evaluate(`[...${messages}.querySelectorAll(".msg-user .bubble")].map((b) => b.innerText.trim()).filter((t) => t.startsWith("Pull request #7"))`);
+    await panel(true);
+    await waitFor(`${sw}?.getClientRects().length && !(${on})`, 3000);
+    await screenshot("4-watch-off");
+    await click("#tasks-drawer-body .bot-pull-watch");
+    await waitFor(on, 3000);
+    await waitFor(`${messages}.innerText.includes("Pull request #7: web failed")`, 12000).catch(async () => { throw new Error("no prompt: " + JSON.stringify(await bubbles())); });
+    await waitFor(idle, 20000);
+    await sleep(400);
+    await screenshot("4-watch-on");
+    const said = await bubbles();
+    if (said.length !== 1 || said[0] !== "Pull request #7: web failed") throw new Error(JSON.stringify(said));
+    if (await evaluate(`/Lizard Crew watches|pull-request-news/.test(${messages}.innerText)`)) throw new Error("the rest of the prompt is on screen");
+    if (!desk) { await evaluate(`document.getElementById("menu-btn").click()`); await sleep(600); await screenshot("4-watch-list"); }
+    if (!await evaluate(mine)) throw new Error("no eye in the list");
+    // Another page, or this one again: it is still on, and the prompt reads the same.
+    await reload();
+    await waitFor(`${messages}?.innerText.includes("Pull request #7: web failed")`, 15000);
+    if (await evaluate(`/Lizard Crew watches|pull-request-news/.test(${messages}.innerText)`)) throw new Error("after a reload the rest of the prompt is on screen");
+    await says("web failed", "#7, after 19m", "Fix", 15000);
+    await panel(true);
+    await waitFor(on, 5000);
+    await click("#tasks-drawer-body .bot-pull-watch");
+    await waitFor(`!(${on})${desk ? ` && !(${mine})` : ""}`, 5000);
+    await sleep(900);
+    if (await evaluate(on)) throw new Error("it went on again");
+    await panel(false);
+    return said[0];
   });
   await step("pull: work that is not on GitHub yet offers Push", async () => {
     await next(pr([...passed, check("web", "SUCCESS", 22, 1)], { headRefOid: git("rev-parse", "HEAD") }));
