@@ -53,6 +53,30 @@
       check(!await evaluate(`/Lizard Crew watches/.test(${room}.innerText)`), "the rest of the prompt is out of sight", await reads());
       if (await evaluate(`!document.getElementById("tasks-drawer").classList.contains("hidden")`)) { await tap(el(".bot-bar-say")); await sleep(600); }
       await tap(el("#menu-btn")); await sleep(700); await screenshot("list"); check(await evaluate(`!!document.querySelector(".bot-row-watch")?.getClientRects().length`), "an eye in the list", await list());
+      // Two accounts of Claude: the list, one more sign-in, a chat whose plan runs out.
+      const body = `document.getElementById("settings-body")`, acc = (name, what) => `[...${body}.querySelectorAll(".bot-acc")].find((r) => r.querySelector(".bot-set-name").textContent === ${JSON.stringify(name)})${what ? `.querySelector(${JSON.stringify(what)})` : ""}`;
+      const shown = () => evaluate(`[...${body}.querySelectorAll(".bot-set-row, .bot-set-list > *")].map((r) => r.innerText.replace(/\\s+/g, " ")).join(" | ")`);
+      const fits = async (what) => { const cut = await evaluate(`[...${body}.querySelectorAll("button, .bot-set-name, .bot-set-sub, .bot-set-value")].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth || r.left < 0 || e.matches("button:not(.settings-switch)") && r.height < 43.5); }).map((e) => e.outerHTML.slice(0, 100))`); check(!cut.length, what + ": nothing cut off, every button big enough", cut); };
+      const agents = async () => { await openSettingsAt("Agents"); await sleep(500); await evaluate(`document.querySelector('#settings-body [data-key="agent:claude"]')?.click()`); await waitFor(`!!${acc("a@x.y")}`, 20000); await sleep(600); };
+      const shut = async () => { await evaluate(`document.getElementById("settings-close").click()`); await sleep(700); };
+      const spend = (who) => writeFileSync(join(home, "spent.json"), JSON.stringify(Object.fromEntries(Object.entries(who).map(([e, s]) => [e, Math.floor(Date.now() / 1000) + s]))));
+      await evaluate(`document.querySelector("#new-chat-btn").click()`); await sleep(900);
+      await agents(); await screenshot("accounts-one"); await fits("one account");
+      await tap(`${body}.querySelector('[data-key="add-account"]')`); await waitFor(`!!document.querySelector(".login-row:not(.hidden) .login-input")`, 30000); await sleep(600); await screenshot("sign-in");
+      await tap(`document.querySelector(".login-row:not(.hidden) .login-input")`); await sleep(900); await act({ op: "type", text: "b@x.y#s" }); await sleep(700); await screenshot("sign-in-code");
+      const typed = await evaluate(`document.querySelector(".login-row:not(.hidden) .login-input").value`); check(typed === "b@x.y#s", "the code is typed as it is", typed); if (typed !== "b@x.y#s") await evaluate(`(() => { document.querySelector(".login-row:not(.hidden) .login-input").value = "b@x.y#s"; })()`);
+      await tap(el(".login-submit")); await waitFor(`[...document.querySelectorAll(".login-card")].some((c) => c.classList.contains("done"))`, 30000); await sleep(600);
+      await agents(); await waitFor(`!!${acc("b@x.y")}`, 20000); await sleep(500); await screenshot("accounts-two"); await fits("two accounts"); check(await evaluate(`${acc("b@x.y")}.innerText.includes("In use")`), "the new one is in use", await shown());
+      spend({}); await tap(acc("a@x.y", ".bot-set-btn")); await waitFor(`${acc("a@x.y")}.innerText.includes("In use")`, 20000); await sleep(500); await shut();
+      await evaluate(`document.querySelector("#new-chat-btn").click()`); await sleep(900);
+      await send("hello there", "You said: hello there"); spend({ "a@x.y": 3600 }); await write("do the rest"); await tap(el("#send-btn"));
+      await waitFor(`${room}.innerText.includes("You said: Continue")`, 40000); await sleep(1200); await screenshot("accounts-went-on"); const went = await reads(); check(went.includes("— Continued with b@x.y") && went.includes("> Continue"), "the chat goes on with the other account", went);
+      await agents(); await screenshot("accounts-out"); await fits("no usage left"); check(await evaluate(`/No usage left until/.test(${acc("a@x.y")}.innerText)`), "the first one says until when", await shown());
+      await tap(`[...${body}.querySelectorAll("[role=switch]")].find((b) => b.getAttribute("aria-label") === "Switch when a plan runs out")`); await sleep(400); spend({}); await tap(acc("a@x.y", ".bot-set-btn")); await sleep(900); await shut();
+      await evaluate(`document.querySelector("#new-chat-btn").click()`); await sleep(900);
+      await send("one thing", "You said: one thing"); spend({ "a@x.y": 3600 }); await write("the next thing"); await tap(el("#send-btn"));
+      await waitFor(`${stop("Continue with b@x.y")}?.getClientRects().length > 0`, 40000); await sleep(900); await screenshot("accounts-card");
+      await tap(stop("Continue with b@x.y")); await waitFor(`${room}.innerText.includes("You said: Continue")`, 40000); await sleep(1200); const then = await reads(); check(then.includes("— Continued with b@x.y"), "the button goes on with it", then);
     } catch (e) { check(false, e.message); await screenshot("stopped"); }
     const errors = await evaluate("window.__errors").catch((e) => [e.message]); check(!errors.length, "no errors on the page", errors);
     console.log(bad ? `SIM ${bad} bad, ${good} good` : `SIM all ${good} good`);
