@@ -1,4 +1,4 @@
-// The gauge over Settings and its panel (Web/pwa/limits.inc.js): what Claude, ChatGPT and Grok
+// The gauge over Settings (at the foot of a phone's chat list) and its panel (Web/pwa/limits.inc.js): what Claude, ChatGPT and Grok
 // have used of their plans, asked by a real host from the stand-ins for the three.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -20,9 +20,9 @@ export function signIn(home, env) {
 }
 
 export default async function limits({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk, reload }) {
-  const gauge = `document.querySelector("#rail .rail-limits")`, panel = `document.querySelector(".lim-panel")`;
+  const gauge = `document.querySelector(".lim-gauge")`, panel = `document.querySelector(".lim-panel")`;
   const must = (ok, why) => { if (!ok) throw new Error(typeof why === "string" ? why : JSON.stringify(why)); };
-  const says = () => evaluate(`(() => { const b = ${gauge}; return b && !b.hidden && { text: b.querySelector("b").textContent, tone: b.dataset.tone, tip: b.getAttribute("aria-label"), arc: b.querySelector(".lim-arc circle:last-child").style.strokeDasharray }; })()`);
+  const says = () => evaluate(`(() => { const b = ${gauge}; return b && !b.hidden && { text: b.querySelector("b").textContent, tone: b.dataset.tone, tip: b.getAttribute("aria-label"), used: b.querySelector("em").style.getPropertyValue("--used"), arc: getComputedStyle(b.querySelector(".lim-arc circle:last-child")).strokeDasharray }; })()`);
   const isOpen = `!!${panel}?.getClientRects().length && !${panel}.classList.contains("is-closing")`;
   const press = async (expr) => {
     const p = await evaluate(`(() => { const e = ${expr}, r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, on = document.elementFromPoint(x, y); return { x, y, free: e.contains(on), on: on?.outerHTML.slice(0, 120) }; })()`);
@@ -35,11 +35,10 @@ export default async function limits({ step, evaluate, waitFor, screenshot, slee
     else { await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }); await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); }
     await sleep(desk ? 300 : 500);
   };
-  // On a phone the gauge is in the menu under the list's name.
+  // On a phone the gauge is at the foot of the chat list.
   const menu = async () => {
     if (desk) return;
     if (!await evaluate(`document.body.classList.contains("chat-menu-open")`)) { await press(`[...document.querySelectorAll("#menu-btn, .bot-page-menu")].find((b) => b.getClientRects().length && getComputedStyle(b).visibility !== "hidden")`); await sleep(450); }
-    if (!await evaluate(`document.body.classList.contains("sections-open")`)) await press(`document.querySelector(".chat-menu-title .sections-btn")`);
   };
   const open = async () => { await menu(); await press(gauge); must(await evaluate(isOpen), "the panel is not open"); };
   const rows = () => evaluate(`[...${panel}.querySelectorAll(".lim-row")].map((r) => [...r.children].map((c) => c.getAttribute("aria-valuenow") || c.textContent.replace(/\\s/g, " ")).join("|"))`);
@@ -55,14 +54,17 @@ export default async function limits({ step, evaluate, waitFor, screenshot, slee
     await evaluate(`document.getElementById("send-btn").click()`);
   };
 
-  await step("the gauge over Settings shows the fullest limit of the three agents", async () => {
+  await step("the gauge shows the fullest limit of the three agents", async () => {
     await waitFor(`${gauge}?.querySelector("b").textContent === "82%" && ${panel}.querySelectorAll(".lim-agent").length === 3 && !${panel}.textContent.includes("–")`, 20000).catch(async () => { throw new Error(JSON.stringify([await says(), await rows().catch(String)])); });
     const s = await says();
-    must(s.tone === "near" && s.tip === "Claude, 5 hours: 82%" && parseFloat(s.arc) === 61.5, s);
+    must(s.tone === "near" && s.tip === "Claude, 5 hours: 82%" && s.used === "0.82", s);
+    // It moves there in 0.4 s.
+    await sleep(600);
+    must(Math.abs(parseFloat((await says()).arc) - 0.82 * (desk ? 75 : 66)) < 0.1, await says());
     await menu();
-    const at = await evaluate(`(() => { const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }; return [box(${gauge}), box(document.querySelector('#rail [data-go="settings"]'))]; })()`);
+    const at = await evaluate(`(() => { const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }; return [box(${gauge}), box(${desk ? `document.querySelector('#rail [data-go="settings"]')` : `document.querySelector(".phone-new-hat.in-chats")`}), box(document.querySelector(".chat-menu-foot"))]; })()`);
     if (desk) must(at[0][0] === at[1][0] && at[0][2] === 36 && at[0][3] === 40 && at[1][1] - at[0][1] - at[0][3] === 8 && at[1][1] > 800, at);
-    else must(at[0][0] === at[1][0] && at[0][2] === at[1][2] && at[0][3] === 48 && at[1][1] === at[0][1] + 48, at);
+    else must(at[0][1] === at[1][1] && at[0][2] === 48 && at[0][3] === 48 && at[0][0] >= at[1][0] + 58 && at[0][0] + 48 === at[2][0] + at[2][2] - 14, at);
     await screenshot("limits-gauge");
   });
   await step("its panel has each agent's windows, and closes on Escape, a press beside it and a second press", async () => {
@@ -72,7 +74,7 @@ export default async function limits({ step, evaluate, waitFor, screenshot, slee
     must(got.length === 4 && /^Claude\|5 hours\|82\|82%\|\d+:\d\d/.test(got[0]) && /^\|Week\|54\|54%\|[A-Z][a-z]{2} \d/.test(got[1]) && /^ChatGPT\|5 hours\|12\|12%\|\d/.test(got[2]) && /^Grok\|Week\|9\|9%\|[A-Z]/.test(got[3]), got);
     must(f.inside && !f.wide.length && (!desk || f.box[0] === 60 && f.box[1] === 16), f);
     if (desk) { for (const t of ["rawKeyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type: t, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await sleep(250); must(!await evaluate(isOpen), "Escape left it open"); await open(); }
-    await tap(desk ? 900 : 200, desk ? 300 : 700);
+    await tap(desk ? 900 : 200, 300);
     must(!await evaluate(isOpen), "a press beside it left it open");
     if (!desk) return;
     await open();

@@ -1,11 +1,12 @@
-  // ---- the plans' limits: the gauge over Settings and its panel ------------------------------
+  // ---- the plans' limits: the gauge and its panel --------------------------------------------
   // build.sh puts this into Studio's chat.js, inside its scope. The host says how much of each
   // plan is used (host/src/limits.rs): `{ type: "limits", agents: [{ agent, windows: [{ mins, pct,
   // resetsAt }] }] }`, with no windows until an agent has told them. The gauge shows the fullest
-  // window of all and whose it is. An older host says nothing, and there is no gauge.
+  // window of all and whose it is: over Settings on a computer, at the foot of the chat list on a
+  // phone. An older host says nothing, and there is no gauge.
   const BOT_LIMITS_KEY = "botLimits";
   const BOT_PLANS = { claude: "Claude", codex: "ChatGPT", grok: "Grok" };
-  // Three quarters of a circle, open at the bottom over the number.
+  // A circle open at the bottom, for the number (--arc in sections.css: how much of it is there).
   const BOT_DIAL = '<svg class="lim-arc" viewBox="0 0 100 100" aria-hidden="true">' + '<circle cx="50" cy="50" r="45.5" pathLength="100"/>'.repeat(2) + "</svg>";
   const BOT_12H = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12;
   const botLimits = { agents: [], heard: false, drawn: "", button: null, panel: null };
@@ -59,11 +60,11 @@
     const [dial, number, label] = button.children;
     button.setAttribute("aria-label", tip);
     dial.innerHTML = BOT_DIAL + HARNESS_ICON(top?.agent || agents[0].agent, 13);
-    dial.firstChild.lastChild.style.strokeDasharray = (top ? top.pct : 0) * 0.75 + " 100";
+    dial.style.setProperty("--used", Math.min(1, (top?.pct || 0) / 100));
     dial.firstChild.lastChild.style.display = top?.pct ? "" : "none";
     button.dataset.tone = tone;
     number.textContent = !top ? "–" : out ? top.short : top.pct + "%";
-    label.textContent = document.body.classList.contains("lizard-phone") ? "Limits" : tip;
+    label.textContent = tip;
     panel.querySelectorAll(".lim-agent").forEach((n) => n.remove());
     for (const a of agents) {
       const box = el("div", "lim-agent");
@@ -79,7 +80,7 @@
   }
 
   function botLimitsMake() {
-    const button = el("button", "rail-limits"), panel = el("section", "lim-panel hidden");
+    const button = el("button", "lim-gauge"), panel = el("section", "lim-panel hidden");
     button.type = "button";
     button.setAttribute("aria-haspopup", "dialog");
     button.setAttribute("aria-expanded", "false");
@@ -106,7 +107,8 @@
       e.stopImmediatePropagation();
       closeMenu(panel);
     }, true);
-    botRail.querySelector('[data-go="settings"]').before(button);
+    if (document.body.classList.contains("lizard-phone")) document.querySelector(".chat-menu-foot").append(button);
+    else botRail.querySelector('[data-go="settings"]').before(button);
     document.body.appendChild(panel);
     return Object.assign(botLimits, { button, panel });
   }
