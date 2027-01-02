@@ -924,7 +924,7 @@ const scenarios = {
   },
   async dictation() {
     await step("opens on the chat", async () => { await waitFor(opened, 20000); await waitFor(`window.__botSupports("tidy")`, 20000); });
-    await (await import("./dictation.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk: DESK, state, home });
+    await (await import("./dictation.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk: DESK, state, home, openSettingsAt });
   },
   async incognito() {
     await step("opens signed in and connects", async () => {

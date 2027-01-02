@@ -672,6 +672,11 @@ s/^  function setActive(id) {$/&\
 one '<button id="mic-btn" class="icon-btn mic-btn" type="button"></button>'
 one '    if (id !== activeId) globalThis.__botDictation?.leave();'
 one 'changed: autosize, submit: sendPrompt, ready: botTidyReady, tidy: botTidy,'
+# The chime's AudioContext goes when it has rung: left open, it makes the microphone deaf (botChimeQuiet).
+one '      const ctx = chimeCtx;'
+sedi 's/^      const ctx = chimeCtx;$/&\
+      botChimeRings();/' "$PANEL_JS"
+one '      botChimeRings();'
 # The line over the composer (Web/pwa/tasks.inc.js): background work by claude's own events and the
 # host's word, and the changes of the repository the chat works in.
 for line in '    chat.lastEventTs = Date.now(); // feeds the sessionLooksStale idle check' '    noteToolStart(chat, block, card);' '        label: (input.command || "").split("\n")[0].slice(0, 120) || "Background command",' \
