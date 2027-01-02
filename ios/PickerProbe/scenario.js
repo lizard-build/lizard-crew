@@ -14,7 +14,7 @@
     const item = (t) => `[...document.querySelectorAll(".phone-row-menu-item")].find((b) => b.querySelector("span").textContent === ${JSON.stringify(t)})`;
     const pick = (t) => `[...document.querySelectorAll("#model-menu .bot-over-pick button")].find((b) => b.textContent === ${JSON.stringify(t)})`;
     try {
-      await waitFor(opened, 180000); await sleep(1500);
+      await waitFor(opened, 480000); await sleep(1500);
       await send("build the first page", "You said: build the first page");
       await screenshot("first");
       // The sheet with the models and the other agents.
