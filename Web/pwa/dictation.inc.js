@@ -2,12 +2,14 @@
   // The microphone left of the send button: what is said is written in the message box as it is heard,
   // as in Telegram. A soft light lies on the box's edge and swells with the voice, the microphone is a
   // stop square, each word fades in. After stop an agent the user has signed in to puts the words in
-  // order (host/src/tidy.rs), and ↶ takes that back; a message sent before that waits for it. Speech becomes text on this device.
+  // order (host/src/tidy.rs), and ↶ takes that back. A message sent before that stands in the chat at
+  // once and its words are put in order there (botSaid). Speech becomes text on this device.
   //
   //   box     the message box; input its textarea, wrap the element around it, button the microphone
   //   key     which chat the box is for: another one ends the dictation
   //   changed the box's text is new (its height, the chat's draft)
   //   submit  sends what is in the box
+  //   said    puts a message in the chat whose words are not in order yet, or gives nothing (botSaid)
   //   tidy    (text) => a promise of the better text, or of nothing; ready() goes before it, at the start
   //   words   () => names worth knowing: the chat's title, its folder
   //   langs   () => languages the user writes in, by their chats
@@ -17,7 +19,7 @@
   // for each microphone and each recording: how it went, never the words.
   const DICT_LAP = 2600, DICT_PASS = 2300; // ms: the light that crosses the box while an agent works, and its rest
   const BOT_SPEECH = globalThis.__botSpeech || "https://crew-speech-3my71.onlizard.com/1/";
-  function botDictation({ box, input, wrap, button, send, key, changed, submit, ready, tidy, words, langs, say }) {
+  function botDictation({ box, input, wrap, button, send, key, changed, submit, said, ready, tidy, words, langs, say }) {
     const MIC = '<path d="M128,176a48.05,48.05,0,0,0,48-48V64a48,48,0,0,0-96,0v64A48.05,48.05,0,0,0,128,176ZM96,64a32,32,0,0,1,64,0v64a32,32,0,0,1-64,0Zm40,143.6V232a8,8,0,0,1-16,0V207.6A80.11,80.11,0,0,1,48,128a8,8,0,0,1,16,0,64,64,0,0,0,128,0,8,8,0,0,1,16,0A80.11,80.11,0,0,1,136,207.6Z"/>';
     const BACK = '<path d="M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z"/>';
     const svg = (d) => `<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">${d}</svg>`;
@@ -51,72 +53,13 @@
       layer = null;
       box.classList.remove("dictating");
     }
-    const parts = (text) => text.match(/\s+|\S+/g) || [];
-    // Draws `text` (the dictated part): a word that was there stays and glides to its new place, a new
-    // one comes into focus, one that is gone goes out of it. Words from `open` on may still change.
     function draw(text, open = Infinity, quick = false) {
       cover();
-      const page = layer.firstChild, old = [...page.querySelectorAll(".dict-word")].filter((e) => !e.classList.contains("gone"));
-      const was = old.map((e) => e.dataset.w), now = parts(text), at = botKept(was, now.filter((w) => w.trim()));
-      const from = d.state === "tidy" || quick ? old.map((e) => e.getBoundingClientRect()) : null;
-      const base = page.getBoundingClientRect(), stays = new Set(at.values());
-      // A word that stays is never taken out of the page: put back, it would come into focus again.
-      for (const e of [...page.childNodes]) if (!stays.has(old.indexOf(e))) e.remove();
-      let here = page.firstChild, n = 0, fresh = 0;
-      const place = (node) => page.insertBefore(typeof node === "string" ? document.createTextNode(node) : node, here);
-      if (d.before) place(d.before);
-      for (const w of now) {
-        if (!w.trim()) { place(w); continue; }
-        let el = old[at.get(n)];
-        if (el) here = el.nextSibling;
-        else {
-          el = document.createElement("span");
-          el.className = "dict-word in";
-          el.dataset.w = w;
-          el.textContent = w;
-          el.style.setProperty("--wait", Math.min(fresh++ * 45, 700) + "ms");
-          el.addEventListener("animationend", (e) => { if (e.target === el && e.animationName === "dict-cool") el.classList.remove("in"); });
-          place(el);
-        }
-        el.classList.toggle("open", n >= open);
-        n++;
-      }
-      if (d.state === "on" || d.state === "ends") {
-        const caret = document.createElement("span");
-        caret.className = "dict-caret";
-        place(caret);
-      }
-      if (d.after) place(d.after);
-      if (from && !STILL.matches) {
-        old.forEach((el, i) => {
-          if (stays.has(i)) {
-            const to = el.getBoundingClientRect(), dx = from[i].left - to.left, dy = from[i].top - to.top;
-            if (dx || dy) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(0.25, 0.9, 0.3, 1)" });
-          } else {
-            const ghost = document.createElement("span");
-            ghost.className = "dict-word gone";
-            ghost.textContent = el.dataset.w;
-            ghost.style.left = from[i].left - base.left + "px";
-            ghost.style.top = from[i].top - base.top + "px";
-            ghost.addEventListener("animationend", () => ghost.remove());
-            page.append(ghost);
-          }
-        });
-      }
+      botDrawWords(layer.firstChild, { before: d.before, text, after: d.after }, { open, glide: d.state === "tidy" || quick, caret: d.state === "on" || d.state === "ends" });
       follow();
     }
-    // An agent puts the words in order: the light that crosses the box (botDictationLight) tints each
-    // word as it passes.
     let shines = [];
-    function sheen() {
-      if (STILL.matches) return;
-      const w = box.offsetWidth, h = box.offsetHeight, o = box.getBoundingClientRect(), slope = 0.4 * h / 106, plain = getComputedStyle(layer).color;
-      for (const el of layer.querySelectorAll(".dict-word:not(.gone)")) {
-        const at = el.getBoundingClientRect(), x = at.left + at.width / 2 - o.left + (at.top + at.height / 2 - o.top) * slope;
-        shines.push(el.animate([{ offset: 0, color: plain }, { offset: 0.12, color: "#a7f3d0" }, { offset: 0.34, color: plain }, { offset: 1, color: plain }],
-          { duration: DICT_LAP, delay: Math.max(0, (x + 150) / (w + 300) * DICT_PASS - 0.12 * DICT_LAP), iterations: Infinity }));
-      }
-    }
+    function sheen() { shines = botSheen(layer, box); }
     function dull() { for (const a of shines) a.cancel(); shines = []; }
     function follow() { if (layer) layer.firstChild.style.transform = `translateY(${-input.scrollTop}px)`; }
     input.addEventListener("scroll", follow, { passive: true });
@@ -154,9 +97,10 @@
     function engine() {
       clearTimeout(idle);
       if (worker) return worker;
-      worker = new Worker("/pwa/dictation-worker.js");
-      worker.onmessage = ({ data }) => heard(data);
-      worker.onerror = (e) => { e.preventDefault?.(); worker = null; heard({ type: "failed", why: e.message || "Speech recognition did not start." }); };
+      const one = worker = new Worker("/pwa/dictation-worker.js");
+      // One that was stopped may have a word on its way: it belongs to no recording of now.
+      one.onmessage = ({ data }) => { if (worker === one) heard(data); };
+      one.onerror = (e) => { e.preventDefault?.(); if (worker !== one) return; worker = null; heard({ type: "failed", why: e.message || "Speech recognition did not start." }); };
       return worker;
     }
     // Who has dictated once finds it ready: the model is up while the app is on screen. It takes 60 MB,
@@ -378,7 +322,7 @@
       if (!d) return;
       // The first time the files come from the network. What is said until then is not lost, so nobody
       // has to wait before they speak: only the text comes later.
-      if (m.type === "loading") { d.loads = performance.now(); if (d.state === "ends") hint(`Almost ready, ${Math.round(m.part * 100)}%`); return; }
+      if (m.type === "loading") { d.loads = performance.now(); if (d.state === "ends" && !d.away) hint(`Almost ready, ${Math.round(m.part * 100)}%`); return; }
       if (m.type === "words" && d.state === "on") {
         const text = [...m.done, ...m.open].join(" ");
         if (d.mic) hint(text ? "" : "Listening…");
@@ -414,7 +358,7 @@
       me.lock?.release();
       // The model may still be on its way: the square is back, and a press on it ends the wait.
       setTimeout(() => {
-        if (d !== me || me.state !== "ends") return;
+        if (d !== me || me.state !== "ends" || me.away) return;
         button.classList.add("on");
         name("Stop waiting");
         if (!me.loads) hint("One moment…");
@@ -426,18 +370,21 @@
     // The wait for the last words is given up: those that are there stay.
     function enough() {
       const me = d;
+      quit(me);
+      told(me, "the user stopped waiting");
+      over();
+    }
+    function quit(me) {
       worker?.postMessage({ type: "drop" });
       // A download that goes on is of use the next time. A worker that says nothing is not.
       if (worker && !(performance.now() - me.loads < 5000)) { worker.terminate(); worker = null; }
-      told(me, "the user stopped waiting");
-      over();
     }
     async function ended(text, how = "") {
       const me = d;
       me.close?.();
       rest();
       text = text.trim();
-      write(text);
+      if (!me.away) write(text);
       button.classList.remove("on");
       name("Dictate");
       hint("");
@@ -445,8 +392,17 @@
       if (!text) {
         const long = performance.now() - me.began > 2500;
         over();
-        if (me.then === "send") submit();
+        if (me.flight) me.flight.done(null);
+        else if (me.then === "send") submit();
         else if (long && me.loud && !me.lost) say("No words heard. Try again.");
+        return;
+      }
+      if (me.then === "send" && !me.away) fly();
+      if (me.away) {
+        over();
+        if (me.again) begin();
+        me.flight.words(text);
+        me.flight.done(await tidy(text, me.hid, me.chat).catch(() => null));
         return;
       }
       draw(text, Infinity, true);
@@ -454,8 +410,8 @@
       layer.querySelector(".dict-caret")?.remove();
       light.sweep();
       sheen();
-      let better = null;
-      try { better = await tidy(text, me.hid); } catch {}
+      me.better = tidy(text, me.hid, me.chat).catch(() => null);
+      let better = await me.better;
       if (d !== me) return;
       dull();
       better = better?.trim();
@@ -476,14 +432,29 @@
       setTimeout(() => { if (d === me) over(); }, 1400);
     }
 
-    // Send was pressed: the message goes when its words are in order.
+    // Send was pressed: the message goes when its words are in order. The button says that it waits.
     function sendLater() {
       d.then = "send";
       if (sends()) send.classList.add("dict-waits");
     }
+    // It stands in the chat at once, where its words are put in order, and the box is free. With no word
+    // yet it stays in the box until the first ones come; so does one that is not a plain message.
+    function fly() {
+      const me = d;
+      if (!me.text.trim()) return;
+      me.flight = said({ before: me.before, text: me.text, after: me.after }, () => {
+        if (d === me) { quit(me); told(me, "sent before its last words"); over(); }
+        me.flight.done(null);
+      });
+      if (!me.flight) return;
+      me.away = true;
+      free(me);
+      if (me.state === "tidy") { d = null; rest(); me.better.then(me.flight.done); return; }
+      setTimeout(() => { if (d === me && me.state === "ends") { quit(me); ended(me.text, "without its last words"); } }, 6000);
+    }
     // Send was pressed again, or the user goes elsewhere before that: it goes now, as it is.
     function leave() {
-      if (d?.then !== "send") return;
+      if (d?.then !== "send" || d.away) return;
       worker?.postMessage({ type: "drop" });
       told(d, "sent before its last words");
       over();
@@ -495,6 +466,11 @@
       const me = d;
       d = null;
       me?.lock?.release();
+      free(me);
+      me?.close?.();
+      rest();
+    }
+    function free(me) {
       send.classList.remove("dict-waits");
       cancelAnimationFrame(frame);
       dull();
@@ -502,9 +478,7 @@
       button.classList.remove("on");
       name("Dictate");
       if (me && input.dataset.hint !== undefined) hint("", me);
-      me?.close?.();
       light.end();
-      rest();
     }
     // As if nothing was said.
     function drop(why = "dropped") {
@@ -593,36 +567,103 @@
     button.addEventListener("pointerdown", (e) => e.preventDefault());
     button.addEventListener("mousedown", (e) => e.preventDefault());
     button.addEventListener("click", () => {
+      // The last words of a message that was sent are still on their way: the next one starts after them.
+      if (d?.away) { d.again = true; button.classList.add("on"); return; }
       if (!d || d.state === "cools") { if (d) over(); begin(); } else if (d.state === "on") stop(); else if (d.state === "tidy") over();
       else if (button.classList.contains("on")) enough();
     });
-    // Send, by its button or Enter, before the words are in order: it waits for them. Pressed again, it
-    // sends what is there. The button is "stop" while an agent works and nothing is typed on a phone, or
+    // Send, by its button or Enter, before the words are in order (fly). Pressed again while it still
+    // waits in the box, it sends what is there. The button is "stop" while an agent works and nothing is typed on a phone, or
     // always on a computer: not ours then.
     const sends = () => !send.classList.contains("busy") || send.classList.contains("phone-draft");
     const sent = (e) => {
       if (d.state === "cools") return over();
       e.stopImmediatePropagation();
       e.preventDefault();
-      if (d.state === "on") stop("send"); else if (d.then === "send") leave(); else sendLater();
+      if (d.then === "send") return leave();
+      if (d.state === "on") stop("send"); else sendLater();
+      fly();
     };
-    document.addEventListener("click", (e) => { if (d && sends() && e.target?.closest?.("#send-btn")) sent(e); }, true);
+    document.addEventListener("click", (e) => { if (d && !d.away && sends() && e.target?.closest?.("#send-btn")) sent(e); }, true);
     // iOS stops the page soon after the app leaves the screen, and its microphone at once: the recording
     // ends there, its words wait in the box. After app.js, which loads a new build then: not with words
     // in the box or on their way.
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden || !d || !box.closest(".lizard-phone")) return;
+      if (!document.hidden || !d || d.away || !box.closest(".lizard-phone")) return;
       d.hid = true;
       if (d.state === "on") stop();
       setTimeout(leave);
     });
     document.addEventListener("keydown", (e) => {
-      if (!d || e.isComposing) return;
+      if (!d || d.away || e.isComposing) return;
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (d.state === "on" || d.state === "ends") drop("Escape"); else over(); return; }
       if (e.key === "Enter" && !e.shiftKey && (e.target === input || e.target === button)) sent(e);
     }, true);
     name("Dictate");
     return { begin, stop, drop, leave, get state() { return d?.state || ""; } };
+  }
+
+  // Draws words in `page`, between what was typed before and after them: a word that was there stays
+  // and glides to its new place, a new one comes into focus, one that is gone goes out of it. Words
+  // from `open` on may still change. quiet: they are simply there.
+  const BOT_STILL = matchMedia("(prefers-reduced-motion: reduce)");
+  function botDrawWords(page, { before, text, after }, { open = Infinity, glide = false, caret = false, quiet = false } = {}) {
+    const old = [...page.querySelectorAll(".dict-word")].filter((e) => !e.classList.contains("gone"));
+    const now = text.match(/\s+|\S+/g) || [], at = botKept(old.map((e) => e.dataset.w), now.filter((w) => w.trim()));
+    const from = glide && !BOT_STILL.matches ? old.map((e) => e.getBoundingClientRect()) : null;
+    const stays = new Set(at.values());
+    // A word that stays is never taken out of the page: put back, it would come into focus again.
+    for (const e of [...page.childNodes]) if (!stays.has(old.indexOf(e))) e.remove();
+    let here = page.firstChild, n = 0, fresh = 0;
+    const place = (node) => page.insertBefore(typeof node === "string" ? document.createTextNode(node) : node, here);
+    if (before) place(before);
+    for (const w of now) {
+      if (!w.trim()) { place(w); continue; }
+      let el = old[at.get(n)];
+      if (el) here = el.nextSibling;
+      else {
+        el = document.createElement("span");
+        el.className = quiet ? "dict-word" : "dict-word in";
+        el.dataset.w = w;
+        el.textContent = w;
+        el.style.setProperty("--wait", Math.min(fresh++ * 45, 700) + "ms");
+        el.addEventListener("animationend", (e) => { if (e.target === el && e.animationName === "dict-cool") el.classList.remove("in"); });
+        place(el);
+      }
+      el.classList.toggle("open", n >= open);
+      n++;
+    }
+    if (caret) {
+      const mark = document.createElement("span");
+      mark.className = "dict-caret";
+      place(mark);
+    }
+    if (after) place(after);
+    const base = from && page.getBoundingClientRect(); // now: the page may have become narrower
+    if (from) old.forEach((el, i) => {
+      if (stays.has(i)) {
+        const to = el.getBoundingClientRect(), dx = from[i].left - to.left, dy = from[i].top - to.top;
+        if (dx || dy) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(0.25, 0.9, 0.3, 1)" });
+      } else {
+        const ghost = document.createElement("span");
+        ghost.className = "dict-word gone";
+        ghost.textContent = el.dataset.w;
+        ghost.style.left = from[i].left - base.left + "px";
+        ghost.style.top = from[i].top - base.top + "px";
+        ghost.addEventListener("animationend", () => ghost.remove());
+        page.append(ghost);
+      }
+    });
+  }
+  // An agent puts the words in order: the light that crosses `box` tints each word as it passes.
+  function botSheen(page, box) {
+    if (BOT_STILL.matches) return [];
+    const w = box.offsetWidth, h = box.offsetHeight, o = box.getBoundingClientRect(), slope = 0.4 * h / 106, plain = getComputedStyle(page).color;
+    return [...page.querySelectorAll(".dict-word:not(.gone)")].map((el) => {
+      const at = el.getBoundingClientRect(), x = at.left + at.width / 2 - o.left + (at.top + at.height / 2 - o.top) * slope;
+      return el.animate([{ offset: 0, color: plain }, { offset: 0.12, color: "#a7f3d0" }, { offset: 0.34, color: plain }, { offset: 1, color: plain }],
+        { duration: DICT_LAP, delay: Math.max(0, (x + 150) / (w + 300) * DICT_PASS - 0.12 * DICT_LAP), iterations: Infinity });
+    });
   }
 
   // Which of the old words the new text keeps: new index -> old index (the longest run in order).
@@ -815,16 +856,111 @@
     botChimeTimer = setTimeout(botChimeQuiet, 2500);
   }
 
+  // ---- a message sent before its words are in order ----------------------------------------------
+  // It stands in the chat at once, with the light that crosses the box over its words, and goes to the
+  // agent when they are in order. Meanwhile it is an entry of the chat's queue (entry.said): what is
+  // sent after it waits behind it, and a page that goes away sends it as it was said the next time.
+  //   now     sends it as it is: "Send now" under it, or the app leaves the screen on a phone
+  // Gives { words, done }: its last words; the better text, or nothing. Or null for what is no message.
+  const botSaids = new Set();
+  function botSaid({ before, text, after }, now) {
+    const chat = chats.get(composerChatId), whole = (mid) => (before + mid + after).trim();
+    if (!chat || chat.id !== activeId || pendingFiles.size || chat.moving || chat.bashMode || !chat.cwd || /^[/!]/.test(whole(text))
+        || botAcp(chat.harness) && hostReady && !harnessReady[chat.harness]) return null;
+    claimSession(chat);
+    if (liveSelection) chat.contexts = dedupeContexts([...(chat.contexts || []), { ...liveSelection }]);
+    const entry = takePrompt(chat, whole(text));
+    entry.said = { before, text, after, now };
+    (chat.queue ||= []).push(entry);
+    botSaids.add(now);
+    els.input.value = "";
+    autosize();
+    entry.el = renderQueuedBubble(chat, entry);
+    updateTabDots();
+    updateEmptyMark();
+    savePrefsSoon();
+    return {
+      words(text) {
+        if (!entry.said || text === entry.said.text) return;
+        entry.said.text = text;
+        entry.text = whole(text);
+        const page = entry.el?.querySelector(".dict-page");
+        if (page) { botDrawWords(page, entry.said); botSaidShines(entry); }
+        savePrefsSoon();
+      },
+      done(better) {
+        const was = entry.said, row = entry.el;
+        if (!was) return;
+        botSaids.delete(now);
+        for (const a of was.shines || []) a.cancel();
+        delete entry.said;
+        better = better?.trim() || was.text;
+        entry.text = whole(better);
+        // The chat was removed meanwhile, or its queue emptied.
+        if (chats.get(chat.id) !== chat || !chat.queue?.includes(entry)) return;
+        // It goes now, or waits for the turn that runs: as any other message, drawn where it stood.
+        const rows = new Set(chat.messagesEl.children);
+        flushQueuedIfIdle(chat);
+        let fresh = [...chat.messagesEl.children].find((n) => !rows.has(n) && n.matches(".msg-user"));
+        if (chat.queue.includes(entry)) { fresh = entry.el = renderQueuedBubble(chat, entry); row?.replaceWith(fresh); }
+        savePrefsSoon();
+        if (fresh && chat.id === activeId) botSaidTurns(fresh, was, better);
+      },
+    };
+  }
+  // How it looks meanwhile (renderQueuedBubble, build.sh). Nothing in front of it: it is no queued one.
+  function botSaidLook(chat, entry, row, bubble) {
+    row.classList.add("said");
+    if (!chat.turnRunning && chat.queue[0] === entry && connected && hostReady) row.classList.remove("queued", "has-steer");
+    const page = el("div", "dict-page"), foot = el("div", "said-foot"), go = el("button", "said-now", "Send now");
+    bubble.querySelector(".md").replaceChildren(page);
+    botDrawWords(page, entry.said, { quiet: true });
+    foot.setAttribute("role", "status");
+    foot.append(el("span", "", "Tidying up…"), go);
+    go.type = "button";
+    go.addEventListener("click", () => entry.said?.now());
+    row.append(foot);
+    requestAnimationFrame(() => botSaidShines(entry));
+  }
+  function botSaidShines(entry) {
+    const page = entry.el?.querySelector(".dict-page");
+    if (!entry.said || !page) return;
+    for (const a of entry.said.shines || []) a.cancel();
+    entry.said.shines = botSheen(page, page.closest(".bubble"));
+  }
+  // The words go to their places in the message as it stands now; then it is drawn as it always is.
+  function botSaidTurns(row, was, better) {
+    row.classList.add("said-was"); // it is not new: it does not rise again
+    const md = row.querySelector(".bubble > .md"), drawn = md && [...md.childNodes], page = el("div", "dict-page");
+    const over = () => { if (page.isConnected) md.replaceChildren(...drawn); row.classList.remove("said-was", "said-grows", "phone-in-user"); };
+    if (!md || better === was.text) { setTimeout(over, 600); return; }
+    md.replaceChildren(page);
+    botDrawWords(page, was, { quiet: true });
+    const bubble = md.parentElement, from = bubble.getBoundingClientRect();
+    botDrawWords(page, { ...was, text: better }, { glide: true });
+    setTimeout(over, 1400);
+    if (BOT_STILL.matches) return;
+    // The bubble goes to its new size as the words go to their places. Only its ground moves, not the text.
+    const to = bubble.getBoundingClientRect();
+    bubble.style.setProperty("--said-ground", getComputedStyle(bubble).backgroundColor);
+    row.classList.add("said-grows");
+    bubble.animate([{ inset: `${from.top - to.top}px ${to.right - from.right}px ${to.bottom - from.bottom}px ${from.left - to.left}px` }, { inset: "0px" }],
+      { duration: 420, easing: "cubic-bezier(0.25, 0.9, 0.3, 1)", pseudoElement: "::before" });
+  }
+  // iOS stops the page soon after the app leaves the screen: what waits goes as it was said.
+  document.addEventListener("visibilitychange", () => { if (document.hidden && document.body.classList.contains("lizard-phone")) for (const now of [...botSaids]) now(); });
+
   // The dictated text put in order by an agent the user has signed in to (host/src/tidy.rs). Nothing
   // when no host is there, it is too old to know how, or it takes too long: the words stay as they were.
-  const botIncognito = () => !!chats.get(activeId)?.incognito;
+  const botIncognito = (chat = chats.get(activeId)) => !!chat?.incognito;
   // A long text takes an agent longer: about as long as it takes to write it (tidy.rs, wait). `back`: the app
   // was off screen, and its line to the host may need a moment.
-  async function botTidy(text, back) {
+  async function botTidy(text, back, id) {
+    const chat = chats.get(id);
     for (let i = 0; back && i < 20 && !globalThis.__botConnected?.(); i++) await new Promise((go) => setTimeout(go, 200));
     if (!globalThis.__botSupports?.("tidy")) return null;
     if (text.length > 6000) { globalThis.__botPhone?.toast("Too long to tidy up. The words stay as you said them."); return null; } // tidy.rs, LONGEST
-    const m = await globalThis.__botRead({ type: "tidy", text, words: botDictWords(), incognito: botIncognito() }, null, 6000 + 6 * text.length);
+    const m = await globalThis.__botRead({ type: "tidy", text, words: botDictWords(chat), incognito: botIncognito(chat) }, null, 6000 + 6 * text.length);
     return m?.text || null;
   }
   // The microphone is on: the agent starts now, to be up when the words are.
@@ -832,8 +968,8 @@
     if (globalThis.__botSupports?.("tidy")) globalThis.__botHostSay({ type: "tidyReady", incognito: botIncognito() });
   }
   // Names the words may be about: the chat's title and its folder.
-  function botDictWords() {
-    const chat = chats.get(activeId), folder = String(chat?.cwd || "").split("/").filter(Boolean).pop() || "";
+  function botDictWords(chat = chats.get(activeId)) {
+    const folder = String(chat?.cwd || "").split("/").filter(Boolean).pop() || "";
     return ["Lizard", "Claude Code", "Codex", "GitHub", folder.replace(/[-_]+/g, " "), chat?.title || ""].filter(Boolean).join(" ").slice(0, 400);
   }
   // What the user writes in, by the letters of their chats' titles and drafts. Latin letters say little.

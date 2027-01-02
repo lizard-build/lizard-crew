@@ -4,9 +4,40 @@
 .icon-btn.mic-btn:hover, .icon-btn.dict-back:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-primary); }
 .icon-btn.mic-btn.on:hover { background: none; }
 .mic-btn svg { width: 16px; height: 16px; }
-/* Send was pressed: the message waits for its words to be in order. */
-#send-btn.dict-waits { animation: dict-waits 0.7s ease-in-out infinite alternate; }
-@keyframes dict-waits { to { opacity: 0.45; } }
+/* Send was pressed and there is no word yet: a ring runs around the button until the message goes. */
+#send-btn.dict-waits { position: relative; transition: none; }
+#send-btn.dict-waits::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: conic-gradient(from 90deg, rgba(16, 185, 129, 0) 20%, #34d399);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  animation: dict-waits 0.8s linear infinite;
+}
+@keyframes dict-waits { to { transform: rotate(1turn); } }
+
+/* A message sent before its words are in order (botSaid): the light that crosses the box crosses it.
+   After a moment a line under it says why it waits. */
+.msg-user.said { flex-direction: column; align-items: flex-end; gap: 4px; }
+.msg-user.said .bubble { position: relative; overflow: hidden; opacity: 1; padding-right: 16px; box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.35); pointer-events: none; }
+.msg-user.said .bubble::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent calc(50% - 90px), rgba(40, 200, 150, 0.2) 50%, transparent calc(50% + 90px));
+  animation: said-light 2.6s linear infinite;
+}
+@keyframes said-light { from { transform: translateX(calc(-50% - 90px)); } 88%, to { transform: translateX(calc(50% + 90px)); } }
+.msg-user.said .queued-tag { display: none; }
+.said-foot { display: flex; align-items: center; gap: 2px; height: 32px; color: var(--text-secondary); font-size: 13px; visibility: hidden; animation: said-foot 0.3s 1.4s ease-out forwards; }
+@keyframes said-foot { from { opacity: 0; visibility: visible; } to { opacity: 1; visibility: visible; } }
+.said-now { height: 32px; padding: 0 8px; border: 0; border-radius: 16px; background: none; color: var(--text-primary); font: inherit; font-weight: 500; cursor: pointer; }
+.said-now:hover { background: rgba(255, 255, 255, 0.08); }
+.chat-messages > .said-was.phone-in-user { animation: none; }
+.msg-user.said-grows .bubble { position: relative; isolation: isolate; background: none; }
+.msg-user.said-grows .bubble::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--said-ground); }
 .mic-mark,
 .mic-stop { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 /* The microphone turns into the stop square where it stands. The square springs, as Telegram's. */
@@ -106,5 +137,6 @@
 @media (prefers-reduced-motion: reduce) {
   .mic-mark, .mic-stop, .mic-btn.on .mic-stop { transition-duration: 0.01s; }
   .dict-word.in, .dict-word.gone, .dict-back { animation-duration: 0.01s; animation-delay: 0s; animation-iteration-count: 1; }
-  #send-btn.dict-waits { animation: none; opacity: 0.6; }
+  #send-btn.dict-waits::after { animation-duration: 2.4s; }
+  .msg-user.said .bubble::after { display: none; }
 }
