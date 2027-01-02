@@ -1815,9 +1815,28 @@ body.lizard-desk.chat-menu-docked .chat-subbar {
   font-size: 15px;
   font-weight: 500;
 }
+.lizard-desk .chat-tab.active { cursor: text; }
 .lizard-desk .chat-tab.active:hover { background: rgba(255, 255, 255, 0.06); }
+.lizard-desk .chat-tab.active:disabled { background: transparent; cursor: default; }
 .lizard-desk .chat-tab.active::before,
 .lizard-desk .chat-tab.active::after { display: none; }
+/* The name pressed: a field on the same spot, as wide as its text (chat-sync.inc.js botNamePress). */
+.bot-naming { display: flex; flex: 1 1 auto; min-width: 0; }
+.bot-naming + .chat-tabs { display: none; }
+.bot-naming label {
+  display: grid;
+  min-width: 80px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  cursor: text;
+}
+.bot-naming span,
+.bot-naming input { grid-area: 1 / 1; min-width: 0; font: 500 15px/normal var(--font-family); }
+.bot-naming span { overflow: hidden; padding-right: 2px; white-space: pre; visibility: hidden; }
+.bot-naming input { width: 0; min-width: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--text-primary); }
 
 /* Messages: 14 px text on 23 px lines. */
 .lizard-desk .chat-messages { padding-top: 12px; gap: 24px; }
