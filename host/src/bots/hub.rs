@@ -847,7 +847,7 @@ impl Hub {
 
     pub(super) fn next_due(&self) -> Option<u64> {
         self.bots.book.bots.iter().flat_map(|b| b.routines.iter()).filter(|r| r.on).filter_map(|r| r.next_at)
-            .chain(self.next_later()).min()
+            .chain(self.next_later()).chain(self.book.next_back()).min()
     }
 
     // ---- groups ------------------------------------------------------------------------------------------

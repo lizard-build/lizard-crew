@@ -228,6 +228,11 @@ impl Book {
         self.stops.iter().filter(|(sid, _)| !self.chats.get(*sid).is_some_and(|c| self.is_removed(sid, u(c, "updatedAt"))))
     }
 
+    /// When the next snooze ends.
+    pub fn next_back(&self) -> Option<u64> {
+        self.marks.values().filter_map(|m| match m { Mark::Snoozed(until) => Some(*until), _ => None }).min()
+    }
+
     /// Ends the snoozes whose time has come, and returns those chats: session id and title.
     pub fn wake(&mut self, now: u64) -> Vec<(String, String)> {
         let due: Vec<String> = self.marks.iter().filter(|(_, m)| matches!(m, Mark::Snoozed(until) if *until <= now)).map(|(k, _)| k.clone()).collect();
