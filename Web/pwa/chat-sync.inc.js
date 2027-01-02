@@ -290,14 +290,22 @@
 
   // Claude's sign-in on the project's Agents page (Web/bot/worker.js): nothing opens a tab or
   // finishes it by itself, so the card says to open the page and shows the field for the code.
-  globalThis.__botPasteLogin = (chat) => {
+  globalThis.__botPasteLogin = (chat, own) => {
     const card = chat.loginCard;
     if (!card) return;
     card._status.textContent = chat.harness === "codex"
       ? "Open the sign-in page and sign in. It ends on a page that won't load (localhost:1455): copy that page's address from the address bar and paste it here."
-      : "Open the sign-in page, click Authorize, then paste the code it shows here. The project's sandboxes keep this login.";
+      : "Open the sign-in page, click Authorize, then paste the code it shows here." + (own ? "" : " The project's sandboxes keep this login.");
     card.querySelector(".login-fallback")?.classList.add("hidden");
     card.querySelector(".login-row")?.classList.remove("hidden");
+    // The host's own sign-in can be called off (the Agents page's ends by itself).
+    if (own || chat.harness === "codex") {
+      const cancel = el("button", "login-fallback", "Cancel sign-in");
+      cancel.type = "button";
+      cancel.addEventListener("click", () => post({ type: "authCancel", id: chat.id }));
+      card.append(cancel);
+      card._controls?.push(cancel);
+    }
     const input = card.querySelector(".login-input");
     if (input && chat.harness === "codex") input.placeholder = "http://localhost:1455/auth/callback?code=…";
   };
@@ -457,7 +465,7 @@
     if (save && naming.input.value !== naming.was) renameChatMenuEntry({ open: true, chat: naming.chat }, naming.input.value);
     renderTabs();
   }
-  globalThis.__botApplyChatBook = () => { botInPlace(botApplyChatBook); botStopPaint(chats.get(activeId)); botWatchDraw(chats.get(activeId)); };
+  globalThis.__botApplyChatBook = () => { botInPlace(botApplyChatBook); botStopPaint(chats.get(activeId)); botAccountPaint(chats.get(activeId)); botWatchDraw(chats.get(activeId)); };
   function botApplyChatBook() {
     const book = globalThis.__botChatBook;
     if (!book || !mounted) return;

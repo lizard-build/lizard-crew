@@ -133,7 +133,9 @@ impl Hub {
     }
 
     /// The account a chat's agent works with: the one it was started with.
-    pub(super) fn account_of(&self, id: &str, agent: &str) -> Option<String> {
+    pub(super) fn account_of(&mut self, id: &str, agent: &str) -> Option<String> {
+        // Nothing tells when ChatGPT's server has been replaced: it is asked here.
+        if agent == "codex" && self.accounts.codex_was.is_some() { self.codex_current(); }
         if agent == "codex" { return self.accounts.codex_was.clone().or_else(|| self.accounts.current(agent)); }
         self.sessions.get(id).and_then(|s| s.account.clone()).or_else(|| self.accounts.current(agent))
     }
@@ -175,7 +177,7 @@ impl Hub {
         self.book.set_codex(self.accounts.logins.first("codex").map(str::to_owned), here);
     }
 
-    /// A turn of ChatGPT's began: the conversation is this account's.
+    /// A chat with ChatGPT has a conversation now: it is this account's.
     pub(super) fn owns(&mut self, sid: &str) {
         if let Some(account) = self.account_of("", "codex") { self.book.set_owner(sid, &account); }
     }
@@ -255,8 +257,11 @@ impl Hub {
         } else if let Some(a) = account.filter(|a| !ran_out.is_empty() && a.id != ran_out) {
             prompt["text"] = json!(note(&a.label()) + text);
         }
+        // Every app shows these words, also the one whose button this was: it did not write them.
+        let origin = self.origin.take();
         self.from_client(start);
         self.from_client(prompt);
+        self.origin = origin;
     }
 }
 

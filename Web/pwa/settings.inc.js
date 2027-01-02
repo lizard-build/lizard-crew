@@ -297,9 +297,15 @@
   // ---- Agents ---------------------------------------------------------------------------------
   // { claude: { signedIn, email, plan } | null, … } from the host (host/src/accounts.rs); null: not
   // asked yet, or a host from before it.
-  let botAccounts = null, botAccountsKnown = false;
+  let botAccounts = null, botAccountsKnown = false, botAskTimer = 0;
   function botAskAccounts() {
-    if (botAccountsKnown && connected && hostReady) post({ type: "agentAccounts" });
+    clearTimeout(botAskTimer);
+    // While the app connects, or brings its chats back, post() sends nothing: it asks once it can.
+    if (!connected || !hostReady || sharedRendering || applyingSharedPrefs || backgroundRestoring) {
+      botAskTimer = setTimeout(() => { if (settingsOpen() && settingsTab === "agents") botAskAccounts(); }, 300);
+      return;
+    }
+    if (botAccountsKnown) post({ type: "agentAccounts" });
     globalThis.__botShareLogins?.();
   }
   globalThis.__botTakeProject = () => { if (settingsOpen() && settingsTab === "agents") renderSettings(); };
@@ -311,12 +317,13 @@
     if (!p || !botAccounts?.[id]?.signedIn) return null;
     if (!BOT_KINDS[id]) return botSetRow("Other sandboxes", { sub: harnessLabel(id) + " doesn’t run there yet" });
     if (BOT_KINDS[id].some((k) => p.connected.includes(k))) return botSetRow("Other sandboxes", { sub: "Signed in there too" });
-    if (id !== "claude") return botSetRow("Other sandboxes", { sub: "Not signed in there. Change the account above to sign in again" });
+    if (id !== "claude") return botSetRow("Other sandboxes", { sub: "Not signed in there. " + (botListOfAgent(id).length ? "Add the account again to sign in" : "Change the account above to sign in again") });
     return botSetRow("Other sandboxes", { sub: "Claude needs one more sign-in for them. This computer keeps its own",
       side: botSetButton("Sign in", () => { globalThis.__botForSandboxes = Date.now(); botAgentSignIn("claude"); }, "main") });
   }
   function botTakeAccounts(msg) {
     botAccounts = msg.agents || {};
+    botTakeLists(msg);
     if (settingsOpen() && settingsTab === "agents") renderSettings();
   }
   const botPlanName = (p) => p === "API key" ? p : p.charAt(0).toUpperCase() + p.slice(1) + " plan";
@@ -324,7 +331,8 @@
   function botAgentSays(id) {
     if (id === "pi") { const n = botPiModels().length; return n ? (n === 1 ? "1 model of yours" : n + " models of yours") : "Runs your own models"; }
     if (hostReady && harnessChecked[id] && !harnessReady[id]) return botAcp(id) ? `Update Lizard Crew to use it` : "Not installed";
-    const a = botAccounts?.[id];
+    const a = botAccounts?.[id], list = botListOfAgent(id);
+    if (list.length > 1) return [botAccountName(list.find((b) => b.used) || list[0]), list.length + " accounts"].join(" · ");
     return !a ? "" : !a.signedIn ? "Not signed in" : [a.email || "Signed in", a.plan && botPlanName(a.plan)].filter(Boolean).join(" · ");
   }
   function botSetAgents(body) {
@@ -341,7 +349,7 @@
       return;
     }
     const a = botAccounts?.[id], broken = hostReady && harnessChecked[id] && !harnessReady[id];
-    body.appendChild(botSetGroup("Account", botSetRow(a?.signedIn ? a.email || (a.plan === "API key" ? "API key" : "Signed in") : a ? "Not signed in" : harnessLabel(id) + " account", {
+    body.appendChild(!broken && botSetAccounts(id) || botSetGroup("Account", botSetRow(a?.signedIn ? a.email || (a.plan === "API key" ? "API key" : "Signed in") : a ? "Not signed in" : harnessLabel(id) + " account", {
       sub: broken ? botAgentSays(id) : a?.signedIn ? (a.plan && !(a.plan === "API key" && !a.email) ? botPlanName(a.plan) : "") : botAcp(id) ? (id === "grok" ? "A Grok account or an API key" : "Works with an API key") : "",
       side: botSetButton(a?.signedIn ? "Change" : "Sign in", () => botAgentSignIn(id), a && !a.signedIn ? "main" : "") }), botSetSandboxes(id)));
     if (BOT_FILES[id]) {
@@ -355,7 +363,7 @@
   }
   // Sign-in is a card in a chat with that agent, as with /login: the open one if it has the agent
   // and nothing runs in it, else a new one.
-  function botAgentSignIn(id) {
+  function botAgentSignIn(id, more) {
     closeSettings();
     let chat = chats.get(activeId);
     if (!chat || botFace(chat) !== id || chat.turnRunning) {
@@ -364,7 +372,8 @@
       if (!chat || botFace(chat) !== id || chat.turnRunning) { createChat({ where: defaultWhere(), cwd: defaultCwd(), harness: id }); chat = chats.get(activeId); }
     }
     if (botAcp(id) && hostReady && !harnessReady[id]) return globalThis.__botUpdateAgents();
-    startLogin(chat);
+    if (more) botSignInToOneMore(chat);
+    else startLogin(chat);
   }
   // Studio's editor (renderSettingsConfig) asks for its first line.
   const botFileAbout = (agent, key) => botFileOf(agent, key)[2] + ".";

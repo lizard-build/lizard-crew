@@ -1255,7 +1255,7 @@ impl Hub {
                     });
                 }
                 self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": shared,
-                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatMarks": true, "chatHandoff": true, "chatLater": true, "chatWatch": true, "accounts": true, "chatWake": true, "tidy": true,
+                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatMarks": true, "chatHandoff": true, "chatLater": true, "chatWatch": true, "accounts": true, "claudeOwn": self.accounts.logins.claude_again(), "chatWake": true, "tidy": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
                 self.send_limits();
             }
@@ -1596,6 +1596,7 @@ impl Hub {
     fn codex_moves(&mut self) {
         for line in self.codex_router.take_moves() {
             if str_of(&line, "tab").is_some_and(|id| self.incognito.has(id)) { continue; }
+            if let Some(sid) = str_of(&line, "sessionId") { self.owns(sid); }
             self.book.touch(line.clone());
             self.send_all(json!({ "type": "cloudSessions", "reqId": "live", "sessions": [line] }));
         }
@@ -3184,7 +3185,8 @@ impl Hub {
                 let url = url.to_owned();
                 let mut frame = json!({ "type": "authUrl", "id": id, "url": url });
                 // The page it ends on is in the sandbox: the app asks for its address.
-                if agent == "codex" { frame["paste"] = json!(true); }
+                if agent == "codex" || self.auth.as_ref().is_some_and(|a| a.fresh) { frame["paste"] = json!(true); }
+                if self.auth.as_ref().is_some_and(|a| a.fresh) { frame["own"] = json!(true); }
                 self.send(frame);
             }
         }
@@ -3202,7 +3204,7 @@ impl Hub {
         let (ok, grok) = (code == Some(0), agent == "grok");
         if ok && fresh {
             let done = self.account_added(&agent);
-            let message = done.as_ref().err().cloned().unwrap_or_default();
+            let message = done.as_ref().err().cloned().unwrap_or_else(|| if grok { "Signed in.".into() } else { String::new() });
             self.send(json!({ "type": "authDone", "id": id, "ok": done.is_ok(), "message": message }));
             return;
         }

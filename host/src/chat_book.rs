@@ -295,9 +295,10 @@ impl Book {
         self.codex = (first, here);
         self.changed.extend(self.chats.iter().filter(|(_, c)| c["agent"] == "codex").map(|(sid, _)| sid.clone()));
     }
-    /// A ChatGPT conversation is this account's.
+    /// A ChatGPT conversation is the account's that it began with, for good: opening it with another
+    /// one in use does not make it theirs.
     pub fn set_owner(&mut self, sid: &str, account: &str) {
-        if sid.is_empty() || self.owner(sid) == Some(account) { return; }
+        if sid.is_empty() || self.owners.contains_key(sid) { return; }
         self.owners.insert(sid.to_owned(), account.to_owned());
         self.save();
         self.changed.insert(sid.to_owned());
@@ -657,6 +658,22 @@ mod tests {
         assert!(b.watch("a").is_none() && b.watch("d").is_some_and(|w| w.turns == 1));
         b.remove("d", 1000);
         assert_eq!(b.watches().count(), 0);
+    }
+
+    #[test]
+    fn a_chatgpt_conversation_stays_with_the_account_it_began_with() {
+        let mut b = book("owners");
+        let gpt = |sid: &str| { let mut c = chat(sid, sid, 100); c["agent"] = json!("codex"); c };
+        b.load(vec![gpt("old"), gpt("one"), chat("c", "claude", 100)]);
+        b.set_codex(Some("a".into()), Some(("a".into(), "a@x.y".into())));
+        b.set_owner("one", "a");
+        assert!(["old", "one", "c"].iter().all(|s| b.other_account(s).is_none()));
+        b.set_codex(Some("a".into()), Some(("b".into(), "b@x.y".into())));
+        // Opened with the other account in use; and one that began with it.
+        b.set_owner("one", "b");
+        b.touch(gpt("two"));
+        b.set_owner("two", "b");
+        assert_eq!(["old", "one", "two", "c"].map(|s| b.other_account(s)), [Some("b@x.y"), Some("b@x.y"), None, None]);
     }
 
     #[test]

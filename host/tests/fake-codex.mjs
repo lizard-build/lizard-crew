@@ -48,7 +48,8 @@ const threads = new Map(); // id -> { id, turns: [] }
 const DISK = process.env.FAKE_ACCOUNTS ? HOME + "/threads.json" : "";
 const onDisk = () => { try { return JSON.parse(readFileSync(DISK, "utf8")); } catch { return {}; } };
 const keep = (t) => { if (DISK) writeFileSync(DISK, JSON.stringify({ ...onDisk(), [t.id]: { id: t.id, owner: t.owner, turns: t.turns } })); };
-let nextThread = Object.keys(onDisk()).length + 1, nextTurn = 1, nextReq = 1;
+// A turn's id is its own in every conversation, also after a restart.
+let nextThread = Object.keys(onDisk()).length + 1, nextTurn = Object.values(onDisk()).reduce((n, t) => n + t.turns.length, 1), nextReq = 1;
 const active = new Map(); // threadId -> { turn, onInterrupt }
 const waiting = new Map(); // our request id -> resolve
 

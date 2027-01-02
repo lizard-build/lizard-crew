@@ -122,6 +122,8 @@ const tests = {
     await sleep(500); check(prompts.claude(h).every((p) => p.as === A), "it went on by itself"); check(all(a, "agentAccounts").pop().auto === false, "auto");
     a.send({ type: "chatAccount", sessionId: sid, account: stop.next.id });
     await until(Object.assign(() => prompts.claude(h).at(-1).as === B, { say: () => JSON.stringify(prompts.claude(h)) }), "it did not go on"); await has(a, "claude", `${A} ${B}*`);
+    // The words are the host's: the app whose button it was shows them too.
+    check(a.got.some((m) => m.type === "promptElsewhere" && m.text.endsWith("Continue")), "the app that asked was not told");
   },
   async "changed by hand in the middle of a chat: the next message is the other account's"(h) {
     const a = await signedIn(h, ["claude"]), sid = await h.chat(a); await add(h, a, "claude", B);

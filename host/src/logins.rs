@@ -287,6 +287,10 @@ impl Logins {
     /// (briefing::use_own_claude).
     pub fn own_claude(&self) -> bool { self.kept.own }
 
+    /// Claude works with one of several accounts of this computer: signing in again is signing in to
+    /// that one again, not to the project's.
+    pub fn claude_again(&self) -> bool { self.of("claude").len() > 1 && self.current("claude").is_some_and(|id| id != PROJECT) }
+
     pub fn auto(&self) -> bool { !self.kept.stay }
     pub fn set_auto(&mut self, on: bool) {
         self.kept.stay = !on;

@@ -4,7 +4,7 @@
 //   $HOME/next-login   the address of the next sign-in, for an agent that takes no code
 // A sign-in's code is the address: "b@x.y#state".
 import { createServer } from "node:http";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const ON = !!process.env.FAKE_ACCOUNTS, HOME = process.env.HOME || "/root";
@@ -61,6 +61,7 @@ export async function codexLogin() {
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const port = server.address().port;
+  if (process.env.FAKE_CODEX_LOG) appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify({ login: port }) + "\n");
   console.error(`Starting local login server on http://localhost:${port}.\nIf your browser did not open, navigate to this URL to authenticate:\n\nhttps://auth.openai.com/oauth/authorize?response_type=code&client_id=test&redirect_uri=http%3A%2F%2Flocalhost%3A${port}%2Fauth%2Fcallback&state=s\n`);
 }
 // `grok login --device-auth` takes nothing: who signs in is in a file.
