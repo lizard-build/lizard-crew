@@ -3971,6 +3971,44 @@ const scenarios = {
       if (made) throw new Error("made a sandbox");
       return `${st.sandboxId}, ${st.size}, host ${st.hostVersion}`;
     });
+    await step("two tabs renew one sign-in, and a token that works once is sent once", async () => {
+      const tab = await (await fetch(`http://127.0.0.1:${CHROME}/json/new?about:blank`, { method: "PUT" })).json();
+      const sock = new WebSocket(tab.webSocketDebuggerUrl), wait = new Map();
+      let n = 0;
+      const call = (method, params = {}) => new Promise((done) => { wait.set(++n, done); sock.send(JSON.stringify({ id: n, method, params })); });
+      sock.onmessage = (e) => { const m = JSON.parse(e.data); wait.get(m.id)?.(m.result); };
+      await new Promise((r) => (sock.onopen = r));
+      const second = async (expression) => {
+        const r = await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+        if (r.exceptionDetails) throw new Error("The second tab: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
+        return r.result.value;
+      };
+      try {
+        await call("Page.enable");
+        await call("Page.addScriptToEvaluateOnNewDocument", { source: pageScript });
+        await call("Page.navigate", { url: ORIGIN + "/src/panel/panel.html?mode=tab" });
+        for (const until = Date.now() + 20000; !await second(`!!window.StudioCloud && ${opened}`).catch(() => false);) { if (Date.now() > until) throw new Error("The second tab did not open"); await sleep(200); }
+        // Lizard's answer: a used token ends the sign-in. Both tabs' own copy of it has run out.
+        const ready = `(async () => { const real = window.fetch; localStorage.token = "r1"; localStorage.sent = "";
+          window.fetch = async (url, opts) => {
+            if (!String(url).endsWith("/oauth/token")) return real(url, opts);
+            const sent = new URLSearchParams(opts.body).get("refresh_token"), good = sent === localStorage.token;
+            localStorage.sent += sent + " ";
+            localStorage.token = good ? "r" + (+sent.slice(1) + 1) : "none";
+            await new Promise((r) => setTimeout(r, 300));
+            return new Response(JSON.stringify(good ? { access_token: "a-" + localStorage.token, refresh_token: localStorage.token, expires_in: 3600 } : { error: "invalid_grant" }), { status: good ? 200 : 400 });
+          }; })()`;
+        const ranOut = (token) => `StudioCloud._test.saveAuth({ accessToken: "a-${token}", refreshToken: "${token}", expiresAt: 1 })`;
+        const ask = `StudioCloud._test.api("GET", "/api/auth/me").then(() => chrome.storage.local.get("studioCloudAuth")).then((d) => d.studioCloudAuth?.accessToken + " " + localStorage.sent, (e) => String(e.message))`;
+        for (const run of [evaluate, second]) { await run(ready); await run(ranOut("r1")); }
+        const together = await Promise.all([evaluate(ask), second(ask)]);
+        if (together.some((t) => t !== "a-r2 r1 ")) throw new Error("At once: " + together.join(" / "));
+        for (const run of [evaluate, second]) await run(ranOut("r2"));
+        const inTurn = [await evaluate(ask), await second(ask)];
+        if (inTurn.some((t) => t !== "a-r3 r1 r2 ")) throw new Error("In turn: " + inTurn.join(" / "));
+        return inTurn.join(" / ");
+      } finally { await fetch(`http://127.0.0.1:${CHROME}/json/close/${tab.id}`).catch(() => {}); sock.close(); }
+    });
   },
   async site() {
     await step("opens on the cloud's sign-in", async () => {

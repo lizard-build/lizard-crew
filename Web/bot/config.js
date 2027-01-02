@@ -28,6 +28,7 @@
     bridgePath: "/bot",
     client: "mac",
     cloudOnly: true,
+    renewAlone: window.__botRenewAlone,
     hostLabel: "Lizard Crew host",
     browserLabel: "Cloud chats can use Chrome on this Mac",
     signInText: "Sign in with Lizard to run your chats. A Lizard sandbox runs the agent; it works on this Mac and in its Chrome when you let it, and keeps working while your laptop sleeps.",
