@@ -7,10 +7,11 @@
 //! makes its own list match it (Web/bot/worker.js, Web/pwa/chat-sync.inc.js).
 //!
 //! What is listed: the conversations on disk (transcript::past_chats), and the ones that moved
-//! since. Kept in state/chat-book.json: the names the user gave chats and the chats the user
-//! removed (a removed chat used again later comes back). `tab` is the chat (the panel's id) that
-//! holds the conversation on this host now: an app opens the conversation under that id, so
-//! every app shows one chat with the same events instead of a copy each.
+//! since. Kept in state/chat-book.json: the names the user gave chats, the chats the user
+//! removed (a removed chat used again later comes back) and the marks the user put on them (Mark).
+//! `tab` is the chat (the panel's id) that holds the conversation on this host now: an app opens
+//! the conversation under that id, so every app shows one chat with the same events instead of a
+//! copy each.
 
 use crate::util::{read_json, write_private};
 use serde_json::{json, Value};
@@ -22,6 +23,29 @@ const LIST_MAX: usize = 500;
 /// Removed chats remembered (the oldest go first).
 const REMOVED_MAX: usize = 5000;
 
+/// What the user said of a chat: out of the way until it has news. Done goes with the next turn,
+/// a snooze with its time, a question or an error, both with the user's next words.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mark {
+    Done(u64),
+    /// Until when.
+    Snoozed(u64),
+    /// Its snooze ended and nobody has looked since.
+    Back(u64),
+}
+
+impl Mark {
+    fn from(v: &Value) -> Option<Mark> {
+        let at = v.get(1)?.as_u64()?;
+        Some(match v.get(0)?.as_str()? { "done" => Mark::Done(at), "snoozed" => Mark::Snoozed(at), "back" => Mark::Back(at), _ => return None })
+    }
+
+    /// Its name in the saved file and in a chat's line, and its time.
+    fn parts(self) -> (&'static str, u64) {
+        match self { Mark::Done(at) => ("done", at), Mark::Snoozed(at) => ("snoozed", at), Mark::Back(at) => ("back", at) }
+    }
+}
+
 pub struct Book {
     path: PathBuf,
     /// By session id: { agent, sessionId, cwd, title, updatedAt }.
@@ -30,6 +54,8 @@ pub struct Book {
     names: HashMap<String, String>,
     /// Chats the user removed, by session id: when.
     removed: HashMap<String, u64>,
+    /// The marks the user put on chats, by session id.
+    marks: HashMap<String, Mark>,
     /// Conversations a chat left for a new one, old session id to new (Book::replace).
     moved: HashMap<String, (String, u64)>,
     /// Conversations an agent started itself (transcript::is_own_run): no list shows them, and the
@@ -54,15 +80,19 @@ impl Book {
         let removed = saved.get("removed").and_then(Value::as_object)
             .map(|m| m.iter().filter_map(|(k, v)| v.as_u64().map(|t| (k.clone(), t))).collect())
             .unwrap_or_default();
+        let marks = saved.get("marks").and_then(Value::as_object)
+            .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), Mark::from(v)?))).collect())
+            .unwrap_or_default();
         let moved = saved.get("moved").and_then(Value::as_object)
             .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), (v.get(0)?.as_str()?.to_owned(), v.get(1)?.as_u64()?)))).collect())
             .unwrap_or_default();
-        Book { path, chats: HashMap::new(), names, removed, moved, own: HashSet::new(), loaded: false, changed: HashSet::new() }
+        Book { path, chats: HashMap::new(), names, removed, marks, moved, own: HashSet::new(), loaded: false, changed: HashSet::new() }
     }
 
     fn save(&self) {
         let moved: HashMap<&String, Value> = self.moved.iter().map(|(k, (to, at))| (k, json!([to, at]))).collect();
-        let body = json!({ "names": self.names, "removed": self.removed, "moved": moved });
+        let marks: HashMap<&String, Value> = self.marks.iter().map(|(k, m)| (k, json!(m.parts()))).collect();
+        let body = json!({ "names": self.names, "removed": self.removed, "marks": marks, "moved": moved });
         let _ = write_private(&self.path, body.to_string().as_bytes());
     }
 
@@ -128,6 +158,44 @@ impl Book {
         self.changed.insert(sid.to_owned());
     }
 
+    /// Puts a mark on the chat, or takes the one it has (None).
+    pub fn set_mark(&mut self, sid: &str, mark: Option<Mark>) {
+        if sid.is_empty() || self.marks.get(sid).copied() == mark { return; }
+        match mark {
+            Some(m) => { self.marks.insert(sid.to_owned(), m); }
+            None => { self.marks.remove(sid); }
+        }
+        if self.marks.len() > REMOVED_MAX {
+            // A snooze still has its time to come: the oldest of the others go.
+            let mut by_age: Vec<(String, u64)> = self.marks.iter().filter(|(_, m)| !matches!(m, Mark::Snoozed(_))).map(|(k, m)| (k.clone(), m.parts().1)).collect();
+            by_age.sort_by_key(|(_, at)| *at);
+            for (k, _) in by_age.into_iter().take(self.marks.len() - REMOVED_MAX) { self.marks.remove(&k); }
+        }
+        self.save();
+        self.changed.insert(sid.to_owned());
+    }
+
+    /// The chat began a turn by itself: it is not done. A snooze holds: its work goes on.
+    pub fn works(&mut self, sid: &str) {
+        if matches!(self.marks.get(sid), Some(Mark::Done(_) | Mark::Back(_))) { self.set_mark(sid, None); }
+    }
+
+    /// The chat asks something or failed: a snooze ends. Its state says the rest.
+    pub fn calls(&mut self, sid: &str) {
+        if matches!(self.marks.get(sid), Some(Mark::Snoozed(_))) { self.set_mark(sid, None); }
+    }
+
+    /// Ends the snoozes whose time has come, and returns those chats: session id and title.
+    pub fn wake(&mut self, now: u64) -> Vec<(String, String)> {
+        let due: Vec<String> = self.marks.iter().filter(|(_, m)| matches!(m, Mark::Snoozed(until) if *until <= now)).map(|(k, _)| k.clone()).collect();
+        due.into_iter().filter_map(|sid| {
+            self.set_mark(&sid, Some(Mark::Back(now)));
+            let chat = self.chats.get(&sid).filter(|c| !self.is_removed(&sid, u(c, "updatedAt")))?;
+            let title = self.names.get(&sid).cloned().unwrap_or_else(|| chat["title"].as_str().unwrap_or("").to_owned());
+            Some((sid, title))
+        }).collect()
+    }
+
     /// A chat left conversation `old` for `new` (an edit of its first prompt starts a new one,
     /// as does a --resume claude can't read): `old` leaves every list, and an app that holds it
     /// (open, or in its history) takes `new` in its place, under the name the user gave it.
@@ -146,6 +214,9 @@ impl Book {
         }
         if let Some(name) = self.names.remove(old) {
             self.names.entry(new.to_owned()).or_insert(name);
+        }
+        if let Some(mark) = self.marks.remove(old) {
+            self.marks.entry(new.to_owned()).or_insert(mark);
         }
         if let Some(mut c) = self.chats.remove(old) {
             if !self.chats.contains_key(new) {
@@ -167,6 +238,7 @@ impl Book {
         if sid.is_empty() { return; }
         let sid = sid.to_owned();
         self.removed.insert(sid.clone(), now);
+        self.marks.remove(&sid);
         if self.removed.len() > REMOVED_MAX {
             let mut by_age: Vec<(String, u64)> = self.removed.iter().map(|(k, v)| (k.clone(), *v)).collect();
             by_age.sort_by_key(|(_, at)| *at);
@@ -193,6 +265,10 @@ impl Book {
         }
         if let Some(tab) = tabs.get(sid) {
             e["tab"] = json!(tab);
+        }
+        if let Some(mark) = self.marks.get(sid) {
+            let (name, at) = mark.parts();
+            e[name] = json!(at);
         }
         e
     }
@@ -285,6 +361,39 @@ mod tests {
         let f = b.frame(&HashMap::new());
         assert_eq!(sids(&f), ["b", "a"]);
         assert_eq!(f["removed"], json!([]));
+    }
+
+    #[test]
+    fn a_mark_stays_until_the_chat_has_news() {
+        let mut b = book("marks");
+        b.load(vec![chat("a", "one", 100), chat("b", "two", 200)]);
+        b.set_mark("a", Some(Mark::Done(300)));
+        b.set_mark("b", Some(Mark::Snoozed(900)));
+        // Across a restart, in the chat's line.
+        let mut b = Book::open(b.path.clone());
+        b.load(vec![chat("a", "one", 100), chat("b", "two", 200)]);
+        let f = b.frame(&HashMap::new());
+        assert_eq!((&f["chats"][0]["snoozed"], &f["chats"][1]["done"]), (&json!(900), &json!(300)));
+        let _ = b.take_changes(&HashMap::new());
+        // Work of its own ends Done, not a snooze; a question ends a snooze, not Done.
+        b.calls("a");
+        b.works("b");
+        assert!(b.take_changes(&HashMap::new()).is_none());
+        b.works("a");
+        let f = b.take_changes(&HashMap::new()).unwrap();
+        assert_eq!((sids(&f), f["chats"][0].get("done")), (vec!["a".to_owned()], None));
+        // Its time comes: once, under the chat's name.
+        b.rename("b", "Named");
+        assert!(b.wake(899).is_empty());
+        assert_eq!(b.wake(900), [("b".to_owned(), "Named".to_owned())]);
+        assert!(b.wake(901).is_empty());
+        assert_eq!(b.take_changes(&HashMap::new()).unwrap()["chats"].as_array().unwrap().iter().find(|c| c["sessionId"] == "b").unwrap()["back"], 900);
+        // The mark goes with the chat to its new conversation, and away with a removed one.
+        b.set_mark("b", Some(Mark::Snoozed(2000)));
+        b.replace("b", "c");
+        assert_eq!(b.take_changes(&HashMap::new()).unwrap()["chats"][0]["snoozed"], 2000);
+        b.remove("c", 1000);
+        assert!(b.wake(3000).is_empty());
     }
 
     #[test]

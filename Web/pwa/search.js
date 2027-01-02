@@ -77,6 +77,8 @@ true`;
     return bySession;
   }
   function chatsByTitle(q) {
+    const all = globalThis.__botChatTitles?.();
+    if (all) return all.filter((c) => c.title.toLowerCase().includes(q.toLowerCase())).map((c) => ({ ...c, where: "Chat" }));
     const out = [];
     for (const item of document.querySelectorAll(".chat-menu-item[data-chat-id]:not(.bot-inc)")) {
       const title = item.querySelector(".chat-menu-row-title")?.textContent || "";

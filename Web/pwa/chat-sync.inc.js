@@ -320,14 +320,18 @@
   const botRows = new WeakMap();
   function botPaintRows(list, entries) {
     const rows = entries.map((entry) => {
+      if (entry.head) return botListHead(entry);
+      if (entry.foot) return botListFoot(entry);
       const target = entry.chat || entry.item;
       const stamp = JSON.stringify([entry.open, target.id, entry.title, entry.cwd, target.where, target.moving,
-        target.bookmarkColor, entry.ts && relTime(entry.ts), target.incognito && ["incognito", botIncLeft(target)]]);
+        target.bookmarkColor, entry.ts && relTime(entry.ts), target.incognito && ["incognito", botIncLeft(target)], botRowStamp(target)]);
       const cached = botRows.get(target);
       let row = cached?.row;
       if (!row || row.parentNode !== list || cached.stamp !== stamp || row.classList.contains("editing")) {
         row = chatMenuRow(entry);
         if (target.incognito) botIncRow(row, target);
+        botRowUntil(row, target);
+        if (botCanMark(target)) botRowSigns(row, target);
         row.addEventListener("pointerenter", e => {
           clearTimeout(botHoverTimer);
           if (e.pointerType !== "mouse" || target.id === activeId || navigator.connection?.saveData) return;

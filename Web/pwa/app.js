@@ -540,6 +540,45 @@
     const first = (r) => (r.open && r.chat?.incognito ? 1 : 0);
     return out.sort((a, b) => first(b) - first(a) || when(b) - when(a));
   };
+  // The list in groups (Web/pwa/inbox.inc.js): what waits for the user, what works, the rest. A
+  // heading stands before each when there is more than the rest. Done and snoozed chats are behind
+  // the line under the list; `view` ("done", "snoozed") shows one of those alone.
+  const LIST_NAMES = { wait: "Needs you", run: "Working", rest: "Recent", snoozed: "Snoozed", done: "Done" };
+  window.__botListGroups = (rows, groupOf, view = "") => {
+    const parts = { top: [], wait: [], run: [], rest: [], snoozed: [], done: [] };
+    for (const r of rows) parts[groupOf(r)].push(r);
+    if (view) return { parts, list: [{ head: "back-" + view, back: true, label: LIST_NAMES[view] }, ...parts[view]] };
+    const list = [...parts.top], heads = parts.wait.length || parts.run.length;
+    for (const key of ["wait", "run", "rest"]) if (parts[key].length) list.push(...(heads ? [{ head: key, label: LIST_NAMES[key] }] : []), ...parts[key]);
+    const foot = ["snoozed", "done"].filter((key) => parts[key].length).map((key) => [key, LIST_NAMES[key], parts[key].length]);
+    if (foot.length) list.push({ foot });
+    return { parts, list };
+  };
+  // What the list said last, kept on this device for the account that owns it: the first frame and
+  // the panel until the host speaks draw the same groups.
+  window.__botListSaved = (() => {
+    const KEY = "lizardBot.list";
+    let kept = {}, text = "";
+    try { text = localStorage.getItem(KEY) || ""; kept = JSON.parse(text) || {}; } catch (_) {}
+    const mine = () => (kept.scope && kept.scope === viewScope() ? kept : {});
+    return {
+      is: (key, c) => !!mine()[key]?.some((x) => x === c.id || x === c.sessionId),
+      line: (c) => (c.sessionId && mine().marks?.[c.sessionId]) || null,
+      group(c) {
+        const line = this.line(c);
+        return c.incognito ? "top" : this.is("wait", c) ? "wait" : line?.snoozed > Date.now() ? "snoozed" : this.is("run", c) ? "run" : line?.done ? "done" : "rest";
+      },
+      keep(parts, lineOf) {
+        const ids = (key) => parts[key].map((r) => r.chat || r.item).map((c) => c.sessionId || c.id), marks = {};
+        for (const key of ["snoozed", "done"]) for (const r of parts[key].slice(0, 1000)) { const c = r.chat || r.item, e = lineOf(c); marks[c.sessionId] = key === "done" ? { done: e.done } : { snoozed: e.snoozed }; }
+        const next = { scope: viewScope(), wait: ids("wait"), run: ids("run"), marks };
+        if (JSON.stringify(next) === text) return;
+        kept = next;
+        text = JSON.stringify(next);
+        try { localStorage.setItem(KEY, text); } catch (_) {}
+      },
+    };
+  })();
 
   // What the first frame shows of the bots: the host's last list of them, kept on this device for
   // the account that owns it (Web/bot/worker.js), and the chat each section was left on.
@@ -725,7 +764,16 @@
     const blank = tabs.find((r) => r.chat.id === activeId && window.__botBlankChat(r.chat));
     const active = rows.find((r) => r.chat?.id && r.chat.id === activeId) || blank || rows.find((r) => r.open);
     // Same initial page as chat.js, including all open tabs.
-    for (const row of rows.slice(0, tabs.length + 40)) {
+    const listed = window.__botListGroups(rows, (r) => window.__botListSaved.group(r.chat || r.item)).list;
+    for (const row of listed.slice(0, tabs.length + 40)) {
+      if (row.foot) continue;
+      if (row.head) {
+        const head = document.createElement("div");
+        head.className = "bot-list-head";
+        head.textContent = row.label;
+        list.appendChild(head);
+        continue;
+      }
       const button = document.createElement("button");
       button.type = "button";
       label(button, row);
@@ -1044,7 +1092,7 @@
         if (!OURS.test(e.data)) return;
         let m;
         try { m = JSON.parse(e.data); } catch (_) { return; }
-        if (m?.type === "cloudHello" && this === bridge) features = { previewRanges: m.previewRanges, searchIndex: m.searchIndex, tidy: m.tidy };
+        if (m?.type === "cloudHello" && this === bridge) features = { previewRanges: m.previewRanges, searchIndex: m.searchIndex, tidy: m.tidy, chatMarks: m.chatMarks };
         const id = m?.requestId || m?.reqId;
         if (typeof id === "string" && id.startsWith("bot-read-")) {
           e.stopImmediatePropagation();

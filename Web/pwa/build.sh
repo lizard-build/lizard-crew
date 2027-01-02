@@ -62,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js" "$WEB/pwa/dictation.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/inbox.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js" "$WEB/pwa/dictation.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -188,11 +188,13 @@ sedi '/^  function renderChatMenuList() {$/,/^  }$/ {
   /^    list.innerHTML = "";$/d
   s/^    if (!rows.length) {$/    if (!rows.length) { list.replaceChildren();/
   /^    let bucket = null;$/,/^    list.scrollTop = scrollTop;$/c\
-    const visibleCount = rows.filter((entry) => entry.open).length + historyVisibleLimit;\
-    botPaintRows(list, rows.slice(0, visibleCount));\
+    const listed = botListed(rows, !!(q || mark)), foot = listed.at(-1)?.foot ? listed.pop() : null;\
+    const visibleCount = listed.filter((entry) => entry.open || entry.head).length + historyVisibleLimit;\
+    botPaintRows(list, foot ? [...listed.slice(0, visibleCount), foot] : listed.slice(0, visibleCount));\
     if (list.scrollTop !== scrollTop) list.scrollTop = scrollTop;
+  s/^    historyHasMore = rows.length > visibleCount;$/    historyHasMore = listed.length > visibleCount;/
 }' "$PANEL_JS"
-grep -qF 'botPaintRows(list, rows.slice(0, visibleCount))' "$PANEL_JS"
+[ "$(grep -cF -e 'botPaintRows(list, foot ?' -e 'historyHasMore = listed.length > visibleCount;' "$PANEL_JS")" = 2 ] || { echo "build.sh: the chat list's groups did not apply" >&2; exit 1; }
 sedi '/^  function applySharedPrefs(prefs) {$/,/^  }$/s/^      history = prefs.history || \[\];$/      history = botSameItems(prefs.history || []);/' "$PANEL_JS"
 grep -qF 'history = botSameItems(prefs.history || []);' "$PANEL_JS" || { echo "build.sh: the shared prefs patch did not apply" >&2; exit 1; }
 

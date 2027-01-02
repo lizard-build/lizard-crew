@@ -33,6 +33,7 @@
 //              with --width 390
 //   sections  the rail, Kanban, Files as a page, and Bots beside Chats (sections.mjs); a phone with
 //             --width 390
+//   list    the chat list's groups, Done and Snooze (list.mjs); a phone with --width 390
 //   bots    a bot from its window to its routines, memory, skills, groups and past (bots-page.mjs);
 //           a phone with --width 390
 //   bar     the line over the composer (bar.mjs): the branch, the changes, agents and commands in
@@ -548,7 +549,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "dictation", "own", "ownmodal", "usage", "settings", "asks", "sections", "bots"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "dictation", "own", "ownmodal", "usage", "settings", "asks", "sections", "list", "bots"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -911,6 +912,11 @@ const scenarios = {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
     await step("opens on the chat", async () => { await waitFor(opened, 20000); });
     await sections.default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk: DESK, reload, opened });
+  },
+  async list() {
+    const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
+    await step("opens on the chat", async () => { await waitFor(opened, 20000); });
+    await (await import("./list.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk: DESK, reload, opened });
   },
   async bots() {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };

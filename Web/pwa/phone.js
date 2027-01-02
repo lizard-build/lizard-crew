@@ -1240,7 +1240,8 @@
     if (after.length === before.length + 1 && titleOf(after[i]) === title) after[i].querySelector(".chat-menu-del")?.click();
   }
   // at: the pointer of a right click (a computer): the menu opens there, the page untouched.
-  function openRowMenu(row, at) {
+  // sub: the name of an item whose own list shows at once (the clock on a row).
+  function openRowMenu(row, at, sub) {
     closeRowMenu();
     const r = row.getBoundingClientRect();
     const box = document.createElement("div");
@@ -1249,48 +1250,60 @@
     const card = box.firstChild;
     card.textContent = row.querySelector(".chat-menu-row-title")?.textContent || "";
     const list = box.lastChild;
-    const item = (name, label, run, cls) => {
+    // An item with a list of its own (more): that list takes the menu's place.
+    const show = (items) => list.replaceChildren(...items.map((it) => {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "phone-row-menu-item" + (cls ? " " + cls : "");
+      b.className = "phone-row-menu-item" + (it.danger ? " danger" : "");
       b.setAttribute("role", "menuitem");
-      b.innerHTML = ROW_ICONS[name] + "<span></span>";
-      b.lastChild.textContent = label;
-      b.addEventListener("click", (e) => { e.stopPropagation(); closeRowMenu(); run(); });
-      list.appendChild(b);
-    };
+      b.innerHTML = (it.icon || "") + "<span></span>";
+      b.lastChild.textContent = it.label;
+      if (it.when) b.appendChild(document.createElement("small")).textContent = it.when;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (it.more) { show(it.more); place(); return; }
+        closeRowMenu();
+        it.run();
+      });
+      return b;
+    }));
     // The list may have been drawn again since the menu opened (the chat under the pointer
     // opened, another app moved a chat): act on the row that shows that chat now.
     const id = row.dataset.chatId || row.querySelector("[data-bookmark-for]")?.dataset.bookmarkFor;
     const live = () => (id && [...document.querySelectorAll(".chat-menu-item")].find((r) =>
       r.dataset.chatId === id || r.querySelector("[data-bookmark-for]")?.dataset.bookmarkFor === id)) || row;
-    if (row.classList.contains("bot-inc")) {
-      item("save", "Save to chats", () => globalThis.__botIncognitoChat.save(id));
-      item("end", "End chat", () => globalThis.__botIncognitoChat.end(id));
-    } else {
-      item("rename", "Rename", () => live().querySelector(".chat-menu-rename")?.click());
-      item("del", "Delete", () => deleteRow(live()), "danger");
-    }
+    const items = row.classList.contains("bot-inc") ? [
+      { icon: ROW_ICONS.save, label: "Save to chats", run: () => globalThis.__botIncognitoChat.save(id) },
+      { icon: ROW_ICONS.end, label: "End chat", run: () => globalThis.__botIncognitoChat.end(id) },
+    ] : [
+      { icon: ROW_ICONS.rename, label: "Rename", run: () => live().querySelector(".chat-menu-rename")?.click() },
+      ...globalThis.__botRowMarks?.(id) || [],
+      { icon: ROW_ICONS.del, label: "Delete", run: () => deleteRow(live()), danger: true },
+    ];
+    show(items.find((it) => it.label === sub)?.more || items);
     box.addEventListener("click", (e) => { if (e.target === box) closeRowMenu(); });
     box.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
     document.body.appendChild(box);
+    place();
+    rowMenu = box;
+    // Any other click, right click, Escape, scroll or leaving the window closes it.
+    if (at) box.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); closeRowMenu(); });
     // The card where the row was, the menu under it; both move up when the menu would run off
     // the bottom.
-    if (at) {
-      const m = list.getBoundingClientRect();
-      list.style.cssText = `top:${Math.max(4, Math.min(at.y, innerHeight - m.height - 4))}px;left:${Math.max(4, Math.min(at.x, innerWidth - m.width - 4))}px`;
-      // Any other click, right click, Escape, scroll or leaving the window closes it.
-      box.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); closeRowMenu(); });
-      rowMenu = box;
-      return;
+    function place() {
+      if (at) {
+        const m = list.getBoundingClientRect();
+        list.style.cssText = `top:${Math.max(4, Math.min(at.y, innerHeight - m.height - 4))}px;left:${Math.max(4, Math.min(at.x, innerWidth - m.width - 4))}px`;
+        return;
+      }
+      const menuH = list.getBoundingClientRect().height;
+      const bottom = innerHeight - 50;
+      const top = Math.max(r.top, 0) - Math.max(0, r.top + r.height + 8 + menuH - bottom);
+      card.style.cssText = `top:${top}px;left:${r.left}px;width:${r.width}px;min-height:${r.height}px`;
+      list.style.cssText = `top:${top + r.height + 8}px;left:${r.left}px`;
     }
-    const menuH = list.getBoundingClientRect().height;
-    const bottom = innerHeight - 50;
-    const top = Math.max(r.top, 0) - Math.max(0, r.top + r.height + 8 + menuH - bottom);
-    card.style.cssText = `top:${top}px;left:${r.left}px;width:${r.width}px;min-height:${r.height}px`;
-    list.style.cssText = `top:${top + r.height + 8}px;left:${r.left}px`;
-    rowMenu = box;
   }
+  globalThis.__botRowMenu = (row, e, sub) => openRowMenu(row, { x: e.clientX, y: e.clientY }, sub);
   let press = null;
   let held = false; // the finger that held a row is still down
   let swallowUntil = 0;
