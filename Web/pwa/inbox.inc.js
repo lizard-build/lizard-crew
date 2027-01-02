@@ -149,8 +149,8 @@
   function botRowUntil(row, c) {
     const line = inboxLine(c), until = line?.snoozed > Date.now() ? line.snoozed : line?.limit?.at;
     if (!until) return;
-    const time = el("span", "bot-row-until", botSnoozeEnd(until));
-    if (until !== line.snoozed) { time.title = "Continues " + botStopWhen(until); time.prepend(el("span", "bot-row-clock")); time.firstChild.innerHTML = inboxIcon("snooze"); }
+    const plan = until !== line.snoozed, time = el("span", "bot-row-until", plan ? botLimitsReset(line.limit.until / 1000) : botSnoozeEnd(until));
+    if (plan) { time.title = "Continues " + botStopWhen(line.limit.until); time.prepend(el("span", "bot-row-clock")); time.firstChild.innerHTML = inboxIcon("snooze"); }
     row.querySelector(".chat-menu-row-title")?.after(time);
   }
   const botRowStamp = (c) => { const line = inboxLine(c); return [botCanMark(c), line?.done, line?.snoozed, line?.limit?.at]; };

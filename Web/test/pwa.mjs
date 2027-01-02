@@ -2425,7 +2425,7 @@ const scenarios = {
       if (n !== 4) throw new Error(n + " rows, want 4");
       return n + " rows of 7";
     });
-    await step("a right click on a chat: Rename and Delete at the pointer, no blur, no icons on the row", async () => {
+    await step("a right click on a chat: its menu at the pointer, no blur, no icons on the row", async () => {
       const icons = await evaluate(`[...document.querySelectorAll(".chat-menu-item .chat-menu-rename, .chat-menu-item .chat-menu-del")].filter((b) => b.offsetParent).length`);
       const at = await evaluate(`(() => { const r = document.querySelector(".chat-menu-item").getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + r.height / 2) }; })()`);
       await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y });
@@ -2436,7 +2436,7 @@ const scenarios = {
         return { items: [...box.querySelectorAll(".phone-row-menu-item")].map((b) => b.textContent).join(", "), blur: getComputedStyle(box).backdropFilter,
           bg: getComputedStyle(box).backgroundColor, card: !!box.querySelector(".phone-row-menu-card").offsetParent, dx: Math.round(list.left), dy: Math.round(list.top) }; })()`);
       await screenshot("desk-row-menu");
-      if (icons || m.items !== "Rename, Delete" || (m.blur && m.blur !== "none") || !/rgba\(0, 0, 0, 0\)|transparent/.test(m.bg) || m.card
+      if (icons || m.items !== "Rename, Done, Snooze, Delete" || (m.blur && m.blur !== "none") || !/rgba\(0, 0, 0, 0\)|transparent/.test(m.bg) || m.card
         || Math.abs(m.dx - at.x) > 2 || Math.abs(m.dy - at.y) > 2) throw new Error(JSON.stringify({ icons, at, m }));
       await key("Escape");
       await waitFor(`!document.querySelector(".phone-row-menu")`, 2000);

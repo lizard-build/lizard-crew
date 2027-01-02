@@ -70,7 +70,7 @@ impl Hub {
     /// What opens the chat again as it runs now.
     pub(super) fn start_of(&self, id: &str, agent: &str) -> Option<Value> {
         let mut start = self.spec_of(id)?;
-        let cwd = self.sessions.get(id).map(|s| s.cwd.clone()).or_else(|| self.cwd_by_id.get(id).cloned()).filter(|c| !c.is_empty())?;
+        let cwd = self.sessions.get(id).map(|s| s.cwd.clone()).or_else(|| self.codex_router.cwd(id)).or_else(|| self.cwd_by_id.get(id).cloned()).filter(|c| !c.is_empty())?;
         (start["agent"], start["cwd"]) = (json!(agent), json!(cwd));
         Some(start)
     }

@@ -59,13 +59,21 @@ const tests = {
     check(POST(c), "no schedule of its own: " + JSON.stringify(c));
     check(c.some((x) => x.method === "DELETE" && x.path === "/api/sandboxes/crew-alarm-1"), "the old alarm is still there: " + JSON.stringify(c));
   },
-  async "a chat that waits for its plan: woken for it"(h) {
-    const a = await h.app();
-    a.send({ type: "start", id: "t1", agent: "claude", cwd: join(h.dir, "w"), model: "opus", effort: "high", permissionMode: "default", lazy: true });
-    a.send({ type: "prompt", id: "t1", agent: "claude", text: "plan out 7200", promptId: "p-1" });
-    const end = Date.now() + 7200_000, sid = (await a.until((m) => m.id === "t1" && m.data?.type === "result", "the limit")).data.session_id;
-    await sleep(300); a.send({ type: "chatLater", sessionId: sid, on: true }); await sleep(300); a.ws.close();
-    const s = POST(await h.pause()); check(s && Math.abs(Date.parse(s.body.at) - end) < 20_000, "no alarm for the end of the limit: " + JSON.stringify(s));
+  async "a chat that waits for its plan: woken for it, with either agent"(h) {
+    for (const [id, agent] of [["t1", "claude"], ["t2", "codex"]]) {
+      const a = await h.app(), until = Date.now() + (id === "t1" ? 7200 : 3600) * 1000, sid = await h.chat(a, `plan out ${id === "t1" ? 7200 : 3600}`, id, agent);
+      await sleep(300); a.send({ type: "chatLater", sessionId: sid, on: true }); await sleep(300); a.ws.close();
+      const c = await h.pause(), s = c.find((x) => /schedules/.test(x.path) && x.body?.at); check(s && near(s.body.at, until - 20_000), agent + ": no alarm for the end of the limit: " + JSON.stringify(c));
+      await h.end(); await h.start();
+    }
+  },
+  async "the limit is over: a chat with ChatGPT goes on by itself, also after the host started again"(h) {
+    const a = await h.app(), sid = await h.chat(a, "plan out 4", "t1", "codex"); await sleep(200);
+    a.send({ type: "chatLater", sessionId: sid, on: true }); await sleep(300); a.ws.close();
+    await h.end(); await h.start();
+    const said = () => h.notes("codex.log").filter((m) => m.method === "turn/start").map((m) => m.params.input.find((p) => p.type === "text").text);
+    for (let i = 0; !said().includes("Continue"); i++) { check(i < 200, "it never went on: " + JSON.stringify(said())); await sleep(50); }
+    await sleep(500); check(said().filter((t) => t === "Continue").length === 1, JSON.stringify(said()));
   },
   async "no schedules for this account: a sandbox that rings"(h) {
     h.platform("closed"); await h.snooze(Date.now() + 3 * HOUR); const c = await h.pause();
@@ -77,4 +85,4 @@ const tests = {
   },
 };
 
-await run(tests);
+await run(tests, { LIZARD_BOT_LATER_MS: "300", LIZARD_BOT_IDLE_MS: "3600000" });
