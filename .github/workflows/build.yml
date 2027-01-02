@@ -65,6 +65,11 @@ jobs:
             --remote-debugging-port=9333 --user-data-dir=/tmp/prof about:blank > /tmp/chrome.log 2>&1 &
           for i in $(seq 1 50); do curl -s 127.0.0.1:9333/json/version >/dev/null && break; sleep 0.2; done
 
+      - name: Cloud browser test
+        run: |
+          pip install --break-system-packages playwright==1.62.0
+          python3 Web/test/cloud-browser.py
+
       # Web/pwa/build.sh minifies with it: test the scripts as the Dockerfile ships them.
       - name: esbuild
         run: npm install -g esbuild@0.21.5
