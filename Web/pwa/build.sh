@@ -669,13 +669,20 @@ one '    els.send.addEventListener("click", () => {'
 sedi 's/^          <!-- One button for both jobs: the arrow turns into the stop square$/          <button id="mic-btn" class="icon-btn mic-btn" type="button"><\/button>\
 &/
 s/^    els.send.addEventListener("click", () => {$/    globalThis.__botDictation = botDictation({ box: els.composerBox, input: els.input, wrap: els.input.parentElement, button: root.querySelector("#mic-btn"), send: els.send,\
-      key: () => composerChatId, changed: autosize, submit: sendPrompt, ready: botTidyReady, tidy: botTidy, words: botDictWords, langs: botDictLangs, say: (text) => globalThis.__botPhone?.toast(text) });\
+      key: () => composerChatId, changed: autosize, submit: sendPrompt, said: botSaid, ready: botTidyReady, tidy: botTidy, words: botDictWords, langs: botDictLangs, say: (text) => globalThis.__botPhone?.toast(text) });\
 &/
 s/^  function setActive(id) {$/&\
     if (id !== activeId) globalThis.__botDictation?.leave();/' "$PANEL_JS"
 one '<button id="mic-btn" class="icon-btn mic-btn" type="button"></button>'
 one '    if (id !== activeId) globalThis.__botDictation?.leave();'
-one 'changed: autosize, submit: sendPrompt, ready: botTidyReady, tidy: botTidy,'
+one 'changed: autosize, submit: sendPrompt, said: botSaid, ready: botTidyReady, tidy: botTidy,'
+# A message sent before its words are in order (botSaid) stands in the queue, and what is sent after it waits.
+for line in '    append(chat, row, { raw: !(opts && opts.atFront) });' '    if (chat.queue[0].editing || chat.queue[0].steerFailed ||' '    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady || botHold(chat)) {'; do one "$line"; done
+sedi 's/^    append(chat, row, { raw: !(opts \&\& opts.atFront) });$/    if (entry.said) botSaidLook(chat, entry, row, bubble);\
+&/
+  s/^    if (chat.queue\[0\].editing ||/    if (chat.queue[0].said || chat.queue[0].editing ||/
+  s/^    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady || botHold(chat)) {$/    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady || chat.queue?.some((e) => e.said) || botHold(chat)) {/' "$PANEL_JS"
+for line in '    if (entry.said) botSaidLook(chat, entry, row, bubble);' '    if (chat.queue[0].said || chat.queue[0].editing ||' '|| chat.queue?.some((e) => e.said) || botHold(chat)) {'; do one "$line"; done
 # The chime's AudioContext goes when it has rung: left open, it makes the microphone deaf (botChimeQuiet).
 one '      const ctx = chimeCtx;'
 sedi 's/^      const ctx = chimeCtx;$/&\

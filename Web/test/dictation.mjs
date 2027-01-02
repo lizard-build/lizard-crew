@@ -34,7 +34,7 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
       if (!String(url).includes("dictation-worker")) return new Real(url, o);
       this.got = []; window.__speech = this;
     }
-    postMessage(m) { this.got.push(m.type); if (m.type === "end" && !window.__hangs) setTimeout(() => this.onmessage({ data: { type: "text", text: window.__said ?? ${JSON.stringify(SAID)}, lang: "en" } }), window.__late || 150); }
+    postMessage(m) { this.got.push(m.type); if (m.type === "drop") clearTimeout(this.due); if (m.type === "end" && !window.__hangs) this.due = setTimeout(() => this.onmessage({ data: { type: "text", text: window.__said ?? ${JSON.stringify(SAID)}, lang: "en" } }), window.__late || 150); }
     terminate() { window.__ended = this; } };
     window.__locks = [];
     Object.defineProperty(navigator, "wakeLock", { configurable: true, value: { request: async () => { const l = { on: true, async release() { this.on = false; } }; __locks.push(l); return l; } } });
@@ -377,47 +377,132 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     await starts();
     await hears(["So", "um"], []);
   };
-  await step("sent while it listens, the message waits for the agent", async () => {
+  const said = `${messages}?.querySelector(".msg-user.said .bubble")`, last = `[...${messages}?.querySelectorAll(".msg-user") || []].pop()?.querySelector(".bubble")`;
+  const idle = () => waitFor(`!${send}.classList.contains("busy") && !${messages}?.querySelector(".said")`, 12000);
+  const prompts = () => log().filter((l) => l.prompt).map((l) => l.prompt);
+  const top = `Math.round(${last}.getBoundingClientRect().top)`;
+  await step("sent while it listens, it stands in the chat at once and its words are put in order there", async () => {
+    const before = prompts().length;
     await says("So um deploy it slowly.");
+    const at = Date.now();
     await press(send);
-    await waitFor(waits, 2000);
-    await waitFor(`${messages}?.innerText.includes(${JSON.stringify(TIDY)})`, 8000);
-    if (await evaluate(`${messages}.innerText.includes("So um")`)) throw new Error("it went as it was said");
+    await waitFor(`${said}?.textContent === "So um"`, 1000);
+    const ms = Date.now() - at;
     await clean();
+    await waitFor(`${said}?.textContent === "So um deploy it slowly."`, 1000);
+    await sleep(700);
+    await screenshot("dictation-sent");
+    const r = await evaluate(`(() => { const b = ${said}.getBoundingClientRect(), c = document.querySelector(".composer-box").getBoundingClientRect(); return { in: b.top > 0 && b.bottom <= c.top && b.right <= innerWidth, now: getComputedStyle(${messages}.querySelector(".said-foot")).visibility }; })()`);
+    if (!r.in || r.now !== "hidden") throw new Error(JSON.stringify(r));
+    if (prompts().length !== before) throw new Error("the agent has it before its words are in order");
+    await waitFor(`getComputedStyle(${messages}.querySelector(".said-foot")).visibility === "visible"`, 2000);
+    await sleep(400);
+    await screenshot("dictation-sent-waits");
+    const was = await evaluate(top);
+    await waitFor(`!${said} && ${last}.textContent.trim() === ${JSON.stringify(TIDY)}`, 8000);
+    const is = await evaluate(top);
+    await screenshot("dictation-sent-turns");
+    if (Math.abs(is - was) > 2) throw new Error(`the message moved from ${was} to ${is}`);
+    await idle();
+    if (prompts().at(-1) !== TIDY || prompts().length !== before + 1) throw new Error("the agent was asked " + JSON.stringify(prompts().slice(before)));
+    await waitFor(`!${messages}.querySelector(".dict-page, .said-was") && ${last}.textContent.trim() === ${JSON.stringify(TIDY)}`, 3000);
+    return `in the chat after ${ms} ms`;
   });
 
-  await step("sent once more, it goes as it was said", async () => {
-    await waitFor(`!${send}.classList.contains("busy")`, 8000);
+  await step("what is written and sent meanwhile goes after it", async () => {
+    const before = prompts().length;
+    await says("This one slowly.");
+    await press(send);
+    await waitFor(`!!${said}`, 1000);
+    await evaluate(`${input}.focus()`);
+    await type("And then this.");
+    await is("And then this.");
+    await press(send);
+    await waitFor(`${last}.textContent.includes("And then this.")`, 2000);
+    await is("");
+    await waitFor(`!${said}`, 8000);
+    for (let i = 0; i < 60 && prompts().length < before + 2; i++) await sleep(200);
+    if (prompts().slice(before).join("|") !== TIDY + "|And then this.") throw new Error(JSON.stringify(prompts().slice(before)));
+    await idle();
+  });
+
+  await step("with no word yet the button says that it waits", async () => {
+    await evaluate(`window.__late = 900; window.__said = "Fine."; ${input}.value = ""; ${input}.dispatchEvent(new Event("input", { bubbles: true }))`);
+    await starts();
+    await press(send);
+    await waitFor(waits, 500);
+    await sleep(300);
+    const ring = await evaluate(`getComputedStyle(${send}, "::after").animationName`);
+    if (ring !== "dict-waits") throw new Error("no ring: " + ring);
+    await screenshot("dictation-ring");
+    await waitFor(`${last}?.textContent.trim() === "Fine." || ${last}?.textContent.trim() === ${JSON.stringify(TIDY)}`, 3000);
+    await clean();
+    await evaluate(`window.__late = 0`);
+    await idle();
+  });
+
+  await step("stopped first and sent then, it goes the same way", async () => {
+    await says("Stopped, slowly.");
+    await press(mic);
+    await waitFor(`${input}.value === "Stopped, slowly."`, 2000);
+    await press(send);
+    await waitFor(`${said}?.textContent === "Stopped, slowly."`, 1000);
+    await clean();
+    await waitFor(`!${said} && ${last}.textContent.trim() === ${JSON.stringify(TIDY)}`, 8000);
+    await idle();
+  });
+
+  const now = async () => { await waitFor(`getComputedStyle(${messages}.querySelector(".said-now")).visibility === "visible"`, 3000); await press(`${messages}.querySelector(".said-now")`); };
+  await step("Send now sends it as it was said", async () => {
     await says("One slowly said.");
     await press(send);
-    await waitFor(`${waits} && ${input}.value === "One slowly said."`, 2000);
-    await sleep(200);
-    await press(send);
-    await waitFor(`${messages}?.innerText.includes("One slowly said.")`, 2000);
-    await clean();
+    await waitFor(`${said}?.textContent === "One slowly said."`, 2000);
+    await now();
+    await waitFor(`!${said} && ${last}.textContent.trim() === "One slowly said."`, 1000);
+    await idle();
+    if (prompts().at(-1) !== "One slowly said.") throw new Error("the agent was asked " + prompts().at(-1));
     // The last words are not even out yet.
-    await waitFor(`!${send}.classList.contains("busy")`, 8000);
-    await evaluate(`window.__late = 3000`);
+    await evaluate(`window.__late = 5000`);
     await says("Late.");
     await hears(["Not", "all"], ["of"]);
     await press(send);
-    await waitFor(waits, 1000);
-    await sleep(200);
-    await press(send);
-    await waitFor(`${messages}?.innerText.includes("Not all of")`, 2000);
-    await clean();
+    await waitFor(`${said}?.textContent === "Not all of"`, 1000);
+    await now();
+    await waitFor(`!${said} && ${last}.textContent.trim() === "Not all of"`, 1000);
     await evaluate(`window.__late = 0`);
+    await idle();
   });
 
-  await step("it goes too when the user goes elsewhere", async () => {
-    await waitFor(`!${send}.classList.contains("busy")`, 8000);
+  await step("the microphone is free for the next one", async () => {
+    await evaluate(`window.__late = 700`);
+    await says("The first slowly.");
+    await press(send);
+    await waitFor(`!!${said}`, 1000);
+    await evaluate(`__speech.got = []`);
+    await press(mic);
+    await waitFor(`${mic}.getAttribute("aria-label") === "Stop" && __speech.got.includes("sound")`, 4000);
+    if (await evaluate(`${said}?.textContent`) !== "The first slowly.") throw new Error("the first one lost its last words");
+    await hears(["The", "second"], []);
+    await is("The second");
+    await waitFor(`!${said} && ${last}.textContent.trim() === ${JSON.stringify(TIDY)}`, 8000);
+    await is("The second");
+    await escape();
+    await evaluate(`window.__late = 0`);
+    await empty();
+    await idle();
+  });
+
+  await step(desk ? "another chat in front: it is put in order all the same" : "off screen it goes as it was said", async () => {
     await says("Two slowly said.");
     await press(send);
-    await waitFor(`${waits} && ${input}.value === "Two slowly said."`, 2000);
+    await waitFor(`${said}?.textContent === "Two slowly said."`, 2000);
     await evaluate(`window.__was = ${messages}`);
+    const before = prompts().length;
     if (desk) await evaluate(`document.querySelector(".desk-nav [data-desk=desk-new], #new-chat-btn").click()`);
     else await evaluate(`Object.defineProperty(document, "hidden", { get: () => true, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); delete document.hidden`);
-    await waitFor(`__was.textContent.includes("Two slowly said.")`, 2000);
+    await waitFor(`!__was.querySelector(".said") && [...__was.querySelectorAll(".msg-user")].pop().textContent.trim() === ${JSON.stringify(desk ? TIDY : "Two slowly said.")}`, desk ? 8000 : 2000);
+    for (let i = 0; i < 20 && prompts().length === before; i++) await sleep(200);
+    if (prompts().at(-1) !== (desk ? TIDY : "Two slowly said.")) throw new Error("the agent was asked " + prompts().at(-1));
     await clean();
   });
 }
