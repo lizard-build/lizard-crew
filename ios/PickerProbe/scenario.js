@@ -18,7 +18,9 @@
       await send("build the first page", "You said: build the first page");
       await screenshot("first");
       // The sheet with the models and the other agents.
-      await tap(el(".phone-more")); await tap(el("#model-btn")); await sleep(600); await screenshot("sheet");
+      await tap(el(".phone-more")); await tap(el("#model-btn"));
+      await waitFor(`document.querySelectorAll("#model-menu .bot-over-pick button").length >= 2`, 40000).catch(async () => console.log("SIM menu", JSON.stringify(await evaluate(`document.getElementById("model-menu").innerText`)), JSON.stringify(await evaluate(`[window.__botConnected(), window.__botSupports("handoff")]`)), hostLog.slice(-1500)));
+      await sleep(600); await screenshot("sheet");
       const box = await evaluate(`(() => { const s = ${el(".phone-sheet")}.getBoundingClientRect(), c = ${el(".composer-box")}.getBoundingClientRect(); return { sheet: [Math.round(s.top), Math.round(s.bottom)], composer: [Math.round(c.top), Math.round(c.bottom)], kb: document.documentElement.style.getPropertyValue("--kb"), h: innerHeight }; })()`);
       check(box.sheet[1] <= box.composer[0], "the sheet ends above the message box", box); console.log("SIM box", JSON.stringify(box));
       const lap = await evaluate(`(() => { const last = [...document.querySelectorAll("#model-menu .bot-over-pick button")].at(-1), next = last.closest(".phone-sheet-row").nextElementSibling; return [last.getBoundingClientRect().bottom, next.getBoundingClientRect().top]; })()`);
