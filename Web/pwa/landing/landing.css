@@ -340,7 +340,7 @@ body { margin: 0; }
   .lp-prices .is-month { background: linear-gradient(90deg, var(--card) 20%, transparent 65%), url(/pwa/landing/assets/price-silk.webp) 100% 0/560px auto no-repeat, var(--card); }
   .lp-idle { grid-template-columns: 20px minmax(0,1fr); }
   .lp-idle .fr-select { grid-column: 2; }
-  .lp-idle select { width: 100%; }
+  .lp-idle .fr-list { width: 100%; }
   .lp-days { gap: 3px; }
   .lp-days > i::before { content: attr(data-r); font-size: 11px; }
   .lp-days > i::after { font-size: 10px; }

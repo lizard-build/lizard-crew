@@ -13,8 +13,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// Messages that have nothing to do with which agent runs a chat; the daemon answers them.
-const SHARED_OPS: [&str; 15] = [
-    "pickFolder", "openPath", "stashFile", "gitBranches", "checkoutBranch", "gitDiff", "bashExec", "bashKill",
+const SHARED_OPS: [&str; 16] = [
+    "pickFolder", "openPath", "stashFile", "gitBranches", "checkoutBranch", "gitDiff", "pull", "bashExec", "bashKill",
     "killShell", "probeShellPort", "probeShells", "selfUpdate", "exportChat", "exportChatRead", "exportChatDone",
 ];
 
