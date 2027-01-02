@@ -187,6 +187,7 @@
   function botOwnChat(m) {
     const chat = chats.get(activeId);
     closeSettings();
+    closeChatMenu();
     if (!chat) return;
     if (m.api !== "openai") {
       const agent = m.agents.includes(botFace(chat)) ? botFace(chat) : m.agents[0];

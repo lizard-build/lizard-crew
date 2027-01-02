@@ -147,5 +147,32 @@ const tests = {
     const a = await signedIn(h, ["claude"]); await add(h, a, "claude", B); await back(a, "claude"); await h.chat(a, "hello", "bot-b1-1"); spend(h, { [A]: 3600 });
     a.send({ type: "prompt", id: "bot-b1-1", agent: "claude", text: "do the rest", promptId: "p2" }); await has(a, "claude", `${A} ${B}*`);
   },
+  async "a bot on ChatGPT: its next message goes on in a new conversation, with what was said"(h) {
+    const a = await signedIn(h, ["codex"]); await add(h, a, "codex", B); await back(a, "codex");
+    a.send({ type: "botSave", reqId: "q1", bot: { name: "Scout", job: "Look around.", agent: "codex" } }); const { id: made, error } = await a.until((m) => m.type === "botDone" && m.reqId === "q1", "the bot"); check(made, error);
+    const bot = () => all(a, "bots").pop()?.bots.find((b) => b.id === made), got = () => prompts.codex(h);
+    const say = async (text, chat = bot().chat) => { const n = got().length; a.send({ type: "start", id: chat, agent: "codex" }); a.send({ type: "prompt", id: chat, agent: "codex", text, promptId: text }); await until(Object.assign(() => got().length > n, { say: () => JSON.stringify(got()) }), `"${text}" did not go out`); return got().at(-1); };
+    const first = await say("hello"); await until(() => bot().sid === first.sid && bot().last?.from === "bot", "no answer"); check(first.as === A, JSON.stringify(first));
+    spend(h, { [A]: 3600 }); await say("do the rest"); await has(a, "codex", `${A} ${B}*`);
+    const next = await say("and then?"); check(next.as === B && next.sid !== first.sid && words(next.text) === "and then?" && /<handoff>/.test(next.text) && next.text.includes("do the rest"), JSON.stringify(next));
+    const now = await until(Object.assign(() => bot().sid === next.sid && bot().last?.from === "bot" && bot(), { say: () => JSON.stringify([bot(), next]) }), "the bot has another conversation");
+    check(!JSON.stringify(now).includes("handoff"), JSON.stringify(now)); check(!now.chats?.length, "the older part is a past conversation");
+    // It stays there, also after the host began anew, and the older part is above it.
+    check((await say("more")).sid === next.sid && got().at(-1).text === "more", JSON.stringify(got().at(-1)));
+    a.send({ type: "loadTranscript", id: now.chat, agent: "codex", sessionId: next.sid, cwd: now.folder, requestId: "r1", paged: true, recent: true });
+    const page = await a.until((m) => m.type === "transcript" && m.requestId === "r1", "its page"); const cursor = page.nextCursor || page.cursor; check(cursor?.kind === "earlier" && cursor.sessionId === first.sid, JSON.stringify(page).slice(0, 600));
+    a.send({ type: "loadTranscript", id: now.chat, agent: "codex", sessionId: next.sid, cwd: now.folder, requestId: "r2", paged: true, cursor });
+    const older = await a.until((m) => m.type === "transcript" && m.requestId === "r2", "the page before"); check(JSON.stringify(older).includes("hello") && !JSON.stringify(older).includes("and then?"), JSON.stringify(older).slice(0, 600));
+    check(!all(a, "chatList").flatMap((m) => m.chats).some((c) => [first.sid, next.sid].includes(c.sessionId)), "the bot's chat is in the list");
+    // Home again with the first account: a third one, which begins with both.
+    await back(a, "codex"); const third = await say("back"); check(third.as === A && ![first.sid, next.sid].includes(third.sid) && third.text.includes("hello") && third.text.includes("and then?"), JSON.stringify(third));
+    // A routine's run is no message of an app's: it goes over as well, and is done.
+    await until(() => bot().sid === third.sid && bot().last?.from === "bot", "no answer there");
+    a.send({ type: "routineSave", reqId: "q2", botId: made, routine: { name: "Check", prompt: "look at the mail", trigger: { kind: "webhook" } } }); const { id: routine, error: no } = await a.until((m) => m.type === "botDone" && m.reqId === "q2", "the routine"); check(routine, no);
+    a.send({ type: "accountUse", agent: "codex", account: idOf(a, "codex", B) }); await has(a, "codex", `${A} ${B}*`); const n = got().length;
+    a.send({ type: "routineRun", reqId: "q3", botId: made, routineId: routine }); await until(() => got().length > n, "the routine did not run");
+    const run = got().at(-1); check(run.as === B && run.sid !== third.sid && words(run.text).startsWith("<routine>") && run.text.includes("hello"), JSON.stringify(run));
+    await until(Object.assign(() => ["ok", "quiet"].includes(bot().routines[0].runs[0]?.status) && bot().sid === run.sid, { say: () => JSON.stringify(bot()) }), "its run has no end");
+  },
 };
 await run(tests, { FAKE_ACCOUNTS: "1", LIZARD_BOT_LATER_MS: "0" });

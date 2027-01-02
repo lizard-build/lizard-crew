@@ -619,7 +619,8 @@ impl Hub {
                 let _ = self.prepare_bot(&b);
                 (msg["agent"], msg["cwd"], msg["permissionMode"]) = (json!(harness), json!(b.folder), json!("bypassPermissions"));
                 if !past || agent == b.agent { (msg["model"], msg["effort"]) = (json!(b.model), json!(b.effort)); }
-                msg["resume"] = json!(self.bots.book.sid(id));
+                // Another ChatGPT account can't read the conversation: a new one (bot_leaves).
+                msg["resume"] = json!(self.bots.book.sid(id).filter(|sid| past || agent != "codex" || self.book.other_account(sid).is_none()));
                 if agent == "codex" {
                     // Codex's own form: an address and its headers, or a command.
                     let own: serde_json::Map<String, Value> = self.bot_servers(id).into_iter().map(|(name, s)| (name, if s["type"] == "http" {
@@ -637,10 +638,8 @@ impl Hub {
                     }
                 }
             }
-            "loadTranscript" => {
-                msg["agent"] = json!(harness);
-                if let Some(sid) = self.bots.book.sid(id) { (msg["sessionId"], msg["cwd"]) = (json!(sid), json!(b.folder)); }
-            }
+            // A page from before the chat's ChatGPT account changed has its own (Inbox::joins).
+            "loadTranscript" => if msg.pointer("/join/at").is_none_or(Value::is_null) { msg["agent"] = json!(harness); },
             "prompt" => {
                 msg["agent"] = json!(harness);
                 // A new model or agent closed the bot's session, and an app that has the chat open does not know it.
@@ -660,6 +659,28 @@ impl Hub {
             }
             _ => {}
         }
+    }
+
+    /// The conversation a page of a bot's chat is read from.
+    pub(super) fn bot_page(&self, id: &str, msg: &mut Value) {
+        let Some(b) = bots::parse(id).and_then(|(bot, _)| self.bots.book.bot(bot)) else { return };
+        if let Some(sid) = self.bots.book.sid(id) { (msg["sessionId"], msg["cwd"]) = (json!(sid), json!(b.folder)); }
+    }
+
+    /// The conversation a bot's chat can't go on with, because another ChatGPT account is in use
+    /// (docs/accounts.md): its next message begins a new one with what was said, as `handoff` does
+    /// for the other chats. Null for every other message.
+    pub(super) fn bot_leaves(&mut self, id: &str) -> Value {
+        let Some(b) = bots::parse(id).filter(|(_, part)| !matches!(part, Part::Past(_))).and_then(|(bot, _)| self.bots.book.bot(bot)) else { return Value::Null };
+        let Some(sid) = self.bots.book.sid(id).filter(|_| b.agent == "codex") else { return Value::Null };
+        let Some(to) = self.book.other_account(&sid).map(str::to_owned) else { return Value::Null };
+        let folder = b.folder.clone();
+        if self.chat_running(id) || self.goes_over(id) { return Value::Null; }
+        // The chat may be open in the old conversation.
+        let origin = self.origin.take();
+        self.from_client(json!({ "type": "start", "id": id, "lazy": true }));
+        self.origin = origin;
+        json!({ "agent": "codex", "sessionId": sid, "cwd": folder, "name": crate::handoff::name_of("codex"), "to": to })
     }
 
     fn chat_running(&self, chat: &str) -> bool {

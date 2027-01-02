@@ -60,7 +60,7 @@ impl Hub {
                 self.hands_over(kind, id, msg)
             }
             "rewind" => self.hands_over(kind, id, msg),
-            "loadTranscript" => { self.joins(msg); false }
+            "loadTranscript" => { self.bot_page(id, msg); self.joins(msg); false }
             "close" | "stop" => { self.inbox.owed.remove(id); false }
             _ => false,
         }
@@ -72,8 +72,11 @@ impl Hub {
     /// or the edit of the first one there (`handoff: true`). True: it waits for that conversation
     /// to be read, and comes back with the block (handed).
     fn hands_over(&mut self, kind: &str, id: &str, msg: &mut Value) -> bool {
-        let Some(given) = msg.as_object_mut().map(|m| m.remove("handoff").unwrap_or(Value::Null)) else { return false };
-        if self.incognito.has(id) || crate::bots::parse(id).is_some() { return false; }
+        let Some(mut given) = msg.as_object_mut().map(|m| m.remove("handoff").unwrap_or(Value::Null)) else { return false };
+        if self.incognito.has(id) { return false; }
+        // A bot's agent is not the app's to change.
+        let bot = crate::bots::parse(id).is_some();
+        if bot { given = if kind == "prompt" { self.bot_leaves(id) } else { Value::Null }; }
         let from = if kind == "rewind" {
             if given != json!(true) { return false; }
             let Some(from) = self.sid_of(id).and_then(|sid| self.book.from(&sid).cloned()) else { return false };
@@ -81,9 +84,8 @@ impl Hub {
         } else if string_of(&given, "sessionId").is_some() {
             json!({ "agent": string_of(&given, "agent").unwrap_or_else(|| "claude".into()), "sessionId": given["sessionId"], "cwd": given["cwd"], "name": given["name"], "to": given["to"] })
         } else {
-            if let Some((_, block)) = self.inbox.owed.get(id) {
-                msg["text"] = json!(handoff::with(block, str_of(msg, "text").unwrap_or("")));
-            }
+            // A bot's gets it after the bot's own notes (from_client).
+            if !bot { self.owed(id, msg); }
             return false;
         };
         let sid = string_of(&from, "sessionId").unwrap_or_default();
@@ -110,6 +112,14 @@ impl Hub {
         });
         true
     }
+
+    /// What was said before, for the prompt that begins the new conversation.
+    pub(super) fn owed(&self, id: &str, msg: &mut Value) {
+        if let Some((_, block)) = self.inbox.owed.get(id) { msg["text"] = json!(handoff::with(block, str_of(msg, "text").unwrap_or(""))); }
+    }
+
+    /// The chat is on its way to a new conversation, and its first turn has not begun.
+    pub(super) fn goes_over(&self, id: &str) -> bool { self.inbox.owed.contains_key(id) }
 
     /// The conversation is read: its prompt goes on, then what came after it.
     pub(super) fn handed(&mut self, h: Handed) {

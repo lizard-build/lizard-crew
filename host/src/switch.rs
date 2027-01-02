@@ -209,6 +209,7 @@ impl Hub {
     pub(super) fn bot_ran_out(&mut self, agent: &str, next: Option<Account>) {
         let Some(next) = next else { return };
         if let Err(e) = self.use_account(agent, &next.id) { log!("accounts: {agent}: {e}"); }
+        self.send_accounts(None);
     }
 
     /// The stopped chats' "Continue with …", after the accounts changed or one of them is back.

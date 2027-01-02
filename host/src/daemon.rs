@@ -1115,6 +1115,7 @@ impl Hub {
         }
         if id.starts_with("bot-") {
             self.bot_settings(&kind, &id, &mut msg);
+            if kind == "prompt" { self.owed(&id, &mut msg); }
         }
         // A device read a chat's result: every device drops its unread mark (Web/bot/worker.js).
         if kind == "chatSeen" {

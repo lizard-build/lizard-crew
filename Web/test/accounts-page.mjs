@@ -40,12 +40,15 @@ export default async function accounts({ step, evaluate, waitFor, screenshot, sl
   const use = async (agent, email) => { await page(agent); await until(rows, (r) => r.some((t) => t.startsWith(email)), "no " + email); if (!(await rows()).some((t) => t.startsWith(email) && t.includes("[In use]"))) await press("Use", email); await until(rows, (r) => r.some((t) => t.startsWith(email) && t.includes("[In use]")), email + " is not in use"); await sleep(400); await close(); };
   // One more account: the card in the chat, its page, the code from it.
   const add = async (agent, email) => {
+    // A phone's Settings are in the list of chats, which covers the chat.
+    if (!desk) { await evaluate(`document.getElementById("menu-btn").click()`); await waitFor(`document.body.classList.contains("chat-menu-open")`); await sleep(500); }
     await page(agent); await until(rows, (r) => r.includes("Add account"), "no way to add one");
     if (agent === "grok") writeFileSync(join(home, "next-login"), email);
     await press("Add account");
     await waitFor(`!!document.querySelector(".login-card .login-open") && /sign-in page|Open/.test(document.querySelector(".login-card").innerText)`, 15000);
     if (agent === "grok") { await idleCard(); return must(!/Key saved/.test(await evaluate(`${room}.innerText`)), "a key was saved?"); }
-    await waitFor(`!!document.querySelector(".login-row:not(.hidden) .login-input")`, 15000); await screenshot("sign-in-" + agent);
+    await waitFor(`!!document.querySelector(".login-row:not(.hidden) .login-input")`, 15000); await sleep(600); await screenshot("sign-in-" + agent);
+    must(await evaluate(`(() => { const e = document.querySelector(".login-row:not(.hidden) .login-input"), r = e.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === e; })()`), "the sign-in card is out of reach");
     const port = agent === "codex" && lines("codex.log").filter((l) => l.login).pop()?.login;
     await evaluate(`(() => { document.querySelector(".login-row:not(.hidden) .login-input").value = ${JSON.stringify(agent === "codex" ? `http://localhost:${port}/auth/callback?code=${encodeURIComponent(email)}&state=s` : email + "#s")}; document.querySelector(".login-submit").click(); })()`);
     return idleCard();

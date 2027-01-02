@@ -365,6 +365,7 @@
   // and nothing runs in it, else a new one.
   function botAgentSignIn(id, more) {
     closeSettings();
+    closeChatMenu(); // a phone's Settings open from the list, which covers the chat
     let chat = chats.get(activeId);
     if (!chat || botFace(chat) !== id || chat.turnRunning) {
       if (chat && !chat.turnRunning) botChooseHarness(chat, id, null, true);

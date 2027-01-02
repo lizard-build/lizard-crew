@@ -38,7 +38,7 @@ An edit of the first message after a change of agent starts that conversation ag
 (`transcript::join`): the cursor becomes `{ kind: "earlier", agent, sessionId, cwd, cursor }`. Turns of an
 older part carry no index, so the panel gives them no Edit: nothing can cut that conversation now.
 
-Not in an incognito chat, a bot's chat or a cloud session that is only watched. A page finds out from
+Not in an incognito chat, a bot's chat (but see `docs/accounts.md`) or a cloud session that is only watched. A page finds out from
 `cloudHello` (`chatHandoff: true`) whether the host can do it; with an older host, another agent opens a
 new chat as before.
 

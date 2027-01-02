@@ -101,7 +101,7 @@ export async function run(tests, env) {
     const h = new Host(env);
     try { await h.start(); await tests[name](h); console.log("ok   " + name); }
     catch (e) { bad++; console.log(`FAIL ${name}\n     ${e.message}`); }
-    finally { try { await h.end(); } catch {} rmSync(h.dir, { recursive: true, force: true }); }
+    finally { try { await h.end(); } catch {} rmSync(h.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
   }));
   console.log(bad ? `${bad} of ${names.length} failed` : `all ${names.length} passed`);
   process.exit(bad ? 1 : 0);
