@@ -238,8 +238,8 @@ impl Book {
 
     /// The chat went on in `new` with another agent (handoff.rs): as `replace`, and `new` keeps
     /// what it goes on from, so its history has the older conversation above it. `from` names that
-    /// one (agent, sessionId, cwd) and has the user's first message (`ask`).
-    pub fn take_over(&mut self, new: &str, mut from: Value) {
+    /// one (agent, sessionId, cwd) and has the user's first message (`ask`); `agent` runs `new`.
+    pub fn take_over(&mut self, new: &str, agent: &str, mut from: Value) {
         let old = from["sessionId"].as_str().unwrap_or("").to_owned();
         if old.is_empty() || new.is_empty() || old == new { return; }
         // The chat's name when the user gave it none: its first words, which `new` does not have.
@@ -250,6 +250,9 @@ impl Book {
         // What `old` went on from stays its own.
         let before = self.from.remove(&old);
         self.replace(&old, new);
+        // ChatGPT's conversation is not listed yet: the line is the old one's, and an app that reads
+        // it would go back to the old agent.
+        if let Some(c) = self.chats.get_mut(new) { c["agent"] = json!(agent); }
         if let Some(b) = before { self.from.insert(old, b); }
         self.from.insert(new.to_owned(), from);
         if self.from.len() > REMOVED_MAX {
@@ -442,12 +445,12 @@ mod tests {
         b.load(vec![chat("a", "first words", 100)]);
         // The new conversation is in the list by its own first words already.
         b.touch(json!({ "agent": "codex", "sessionId": "b", "cwd": "/workspace", "title": "go on", "updatedAt": 200 }));
-        b.take_over("b", json!({ "agent": "claude", "sessionId": "a", "cwd": "/workspace", "ask": "first words" }));
+        b.take_over("b", "codex", json!({ "agent": "claude", "sessionId": "a", "cwd": "/workspace", "ask": "first words" }));
         let f = b.frame(&HashMap::new());
         assert_eq!((sids(&f), &f["chats"][0]["title"], &f["chats"][0]["agent"], &f["moved"]), (vec!["b".to_owned()], &json!("first words"), &json!("codex"), &json!({ "a": "b" })));
         // And on with a third, which starts anew once (an edit of its first prompt). Across a restart.
         b.touch(json!({ "agent": "grok", "sessionId": "c", "cwd": "/workspace", "title": "more", "updatedAt": 300 }));
-        b.take_over("c", json!({ "agent": "codex", "sessionId": "b", "cwd": "/workspace", "ask": "first words" }));
+        b.take_over("c", "grok", json!({ "agent": "codex", "sessionId": "b", "cwd": "/workspace", "ask": "first words" }));
         b.replace("c", "d");
         let mut b = Book::open(b.path.clone());
         b.load(vec![chat("a", "first words", 100), chat("b", "go on", 200), chat("d", "more", 300)]);
@@ -456,6 +459,10 @@ mod tests {
         assert_eq!(b.from("d").unwrap()["sessionId"], "b");
         assert_eq!(b.from("b").unwrap()["sessionId"], "a");
         assert!(b.from("a").is_none() && b.from("c").is_none());
+        // Before the new conversation is listed, its line already names the new agent.
+        b.take_over("e", "codex", json!({ "agent": "grok", "sessionId": "d", "cwd": "/workspace", "ask": "first words" }));
+        let f = b.frame(&HashMap::new());
+        assert_eq!((sids(&f), &f["chats"][0]["agent"], &f["chats"][0]["title"]), (vec!["e".to_owned()], &json!("codex"), &json!("first words")));
     }
 
     #[test]
