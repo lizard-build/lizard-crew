@@ -104,7 +104,10 @@ true`;
       for (const [kind, type, path] of matches) {
         if (!path) continue;
         if (kind === "chat") {
-          const sid = path.split("/").pop().replace(/\.jsonl$/, "");
+          let sid = path.split("/").pop().replace(/\.jsonl$/, "");
+          // Words from before another agent took the chat over are in that chat (handoff.inc.js).
+          const moved = window.__botChatBook?.moved;
+          for (let i = 0; i < 20 && moved?.has(sid); i++) sid = moved.get(sid);
           const t = sessions.get(sid);
           const id = t?.id || "cloud-" + sid;
           // A bot's chats are found in Bots.

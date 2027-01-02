@@ -1092,7 +1092,7 @@
         if (!OURS.test(e.data)) return;
         let m;
         try { m = JSON.parse(e.data); } catch (_) { return; }
-        if (m?.type === "cloudHello" && this === bridge) features = { previewRanges: m.previewRanges, searchIndex: m.searchIndex, tidy: m.tidy, chatMarks: m.chatMarks };
+        if (m?.type === "cloudHello" && this === bridge) features = { previewRanges: m.previewRanges, searchIndex: m.searchIndex, tidy: m.tidy, chatMarks: m.chatMarks, handoff: m.chatHandoff };
         const id = m?.requestId || m?.reqId;
         if (typeof id === "string" && id.startsWith("bot-read-")) {
           e.stopImmediatePropagation();
@@ -1243,7 +1243,7 @@
       // The same read as chat-sync.inc.js botWarmPage, which hands it to the panel.
       const key = viewKey(chat);
       if (!key || chat.bashHistory?.length || savedFor(chat)?.offset != null) return;
-      window.__botEarlyPage = { sid: chat.sessionId, key, data: window.__botRead({ type: "loadTranscript", id: chat.id, agent: chat.harness || "claude",
+      window.__botEarlyPage = { sid: chat.sessionId, key, data: window.__botRead({ type: "loadTranscript", id: chat.id, agent: chat.botFrom?.agent || chat.harness || "claude",
         sessionId: chat.sessionId, cwd: chat.cwd, paged: true, recent: true, pageBytes: 48000, ifRevision: window.__botPages.info(key)?.revision }, null, 10000) };
       window.__botTakeEarly?.();
     });

@@ -106,6 +106,8 @@ enum Ev {
     /// A newer version of an agent is in (agents.rs).
     AgentCame(String),
     Bots(BotEv),
+    /// A chat's conversation was read for the agent that takes over (inbox.rs).
+    Handed(Box<inbox::Handed>),
     Tick,
 }
 
@@ -375,6 +377,7 @@ struct Hub {
     told: HashMap<String, ChatState>,
     /// A ChatGPT chat may have changed since tell_states last looked.
     codex_moved: bool,
+    inbox: inbox::Inbox,
     next_ctrl: u64,
     auth: Option<Auth>,
     auth_buf: String,
@@ -566,6 +569,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         unread_since,
         told: HashMap::new(),
         codex_moved: false,
+        inbox: Default::default(),
         next_ctrl: 1,
         auth: None,
         auth_buf: String::new(),
@@ -791,6 +795,7 @@ impl Hub {
                 Ev::AuthFailed(gen, message) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_failed(message) },
                 Ev::OwnModels(frame) => self.send_all(frame),
                 Ev::Bots(ev) => self.bot_event(ev),
+                Ev::Handed(h) => self.handed(*h),
                 // The next new chat starts on it, and it may know new models. The others hold no
                 // spare and say their models when the menu opens.
                 Ev::AgentCame(agent) => if agent == "claude" {
@@ -842,6 +847,7 @@ impl Hub {
                 continue;
             }
             self.after_bots();
+            self.after_inbox();
             self.send_book();
             self.release();
             self.tell_states();
@@ -1055,7 +1061,7 @@ impl Hub {
         if if sleeps { USER_FRAMES.contains(&kind.as_str()) } else { !matches!(kind.as_str(), "cloudPing" | "cloudStats") } {
             self.last_activity = now_ms();
         }
-        if self.from_bots(&kind, &msg) || self.from_inbox(&kind, &id, &msg) {
+        if self.from_bots(&kind, &msg) || self.from_inbox(&kind, &id, &mut msg) {
             return;
         }
         if id.starts_with("bot-") {
@@ -1106,7 +1112,7 @@ impl Hub {
             // question card carries questionReplyId, and closes that card in every app. Without
             // it the card stayed open in the app that did not answer.
             if kind == "prompt" {
-                let mut echo = json!({ "type": "promptElsewhere", "id": msg.get("id"), "text": msg.get("text").cloned().unwrap_or(json!("")),
+                let mut echo = json!({ "type": "promptElsewhere", "id": msg.get("id"), "agent": "codex", "text": msg.get("text").cloned().unwrap_or(json!("")),
                     "images": msg.get("images").cloned().unwrap_or_else(|| json!([])) });
                 if let Some(q) = msg.get("questionReplyId").filter(|q| !q.is_null()) {
                     echo["questionReplyId"] = q.clone();
@@ -1200,7 +1206,7 @@ impl Hub {
                     });
                 }
                 self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": shared,
-                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatMarks": true, "chatWake": true, "tidy": true,
+                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatMarks": true, "chatHandoff": true, "chatWake": true, "tidy": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
             }
             // Dictation: how soon the device heard and where its speech files came from, how its
@@ -2268,7 +2274,8 @@ impl Hub {
         // run on into the last one, without the words that asked it (Web/pwa/chat-sync.inc.js).
         // turnIndex: an edit, which cuts the chat back to that turn first.
         // promptId: the app that sent it may be back on a new connection already.
-        let echo = json!({ "type": "promptElsewhere", "id": id, "text": text, "promptId": msg.get("promptId").cloned().unwrap_or(Value::Null),
+        let agent = self.sessions.get(id).map(|s| s.agent.clone());
+        let echo = json!({ "type": "promptElsewhere", "id": id, "agent": agent, "text": text, "promptId": msg.get("promptId").cloned().unwrap_or(Value::Null),
             "images": msg.get("images").cloned().unwrap_or_else(|| json!([])),
             "turnIndex": msg.get("turnIndex").cloned().unwrap_or(Value::Null) });
         self.broadcast(echo, self.origin);

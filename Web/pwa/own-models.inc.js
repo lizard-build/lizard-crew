@@ -37,19 +37,21 @@
   const botMenuModels = (chat, agent) => agent === "claude" ? botSideModels(botFace(chat)) : modelsFor(agent);
   // The model each of the two was left on.
   const BOT_SIDES_KEY = "lizardBot.piOrClaude";
-  function botChooseHarness(chat, id, model) {
+  // `fresh`: never in the chat itself (Settings' own buttons).
+  function botChooseHarness(chat, id, model, fresh) {
     let sides = {};
     try { sides = JSON.parse(localStorage.getItem(BOT_SIDES_KEY)) || {}; } catch {}
     const last = lastBy.claude, from = chat.harness === "claude" ? chat : last;
     sides[botOnPi(from.model) ? "pi" : "claude"] = { model: from.model };
     try { localStorage.setItem(BOT_SIDES_KEY, JSON.stringify(sides)); } catch {}
-    if (id !== "pi" && id !== "claude") return chooseHarness(chat, id);
+    if (id !== "pi" && id !== "claude") return !fresh && botHandOver(chat, id, id) || chooseHarness(chat, id);
     if (botIncRefuses(chat, "claude")) return;
     const models = botSideModels(id), kept = sides[id];
     if (!models.length) { openSettings(); settingsTab = "models"; renderSettings(); return; }
     last.model = models.find((m) => m.id === (model || kept?.model))?.id || (id === "pi" ? models[0].id : defaultModelFor("claude"));
+    if (!fresh && botHandOver(chat, id, "claude", last.model)) return;
     if (chat.harness !== "claude") return chooseHarness(chat, "claude");
-    // What was said to one is not handed to the other: a chat in use stays, a new one opens.
+    // A chat that can't hand over (incognito, an older host) stays, and a new one opens.
     if ((!chat.empty && !chatHasEmptyView(chat)) || chat.turnRunning || chat.queue.length) {
       createChat({ where: defaultWhere(), cwd: defaultCwd(), harness: "claude", model: last.model, mode: chat.mode });
       return;
@@ -188,10 +190,10 @@
     if (!chat) return;
     if (m.api !== "openai") {
       const agent = m.agents.includes(botFace(chat)) ? botFace(chat) : m.agents[0];
-      return botChooseHarness(chat, agent, botOwnId(botOwnRow(m.id), agent));
+      return botChooseHarness(chat, agent, botOwnId(botOwnRow(m.id), agent), true);
     }
     lastBy.codex.model = m.id;
-    if (chat.harness !== "codex") return botChooseHarness(chat, "codex");
+    if (chat.harness !== "codex") return botChooseHarness(chat, "codex", null, true);
     if ((!chat.empty && !chatHasEmptyView(chat)) || chat.turnRunning || chat.queue.length)
       createChat({ where: defaultWhere(), cwd: defaultCwd(), harness: "codex", model: m.id });
     else applyModel(chat, m.id);

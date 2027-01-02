@@ -58,6 +58,9 @@ pub struct Book {
     marks: HashMap<String, Mark>,
     /// Conversations a chat left for a new one, old session id to new (Book::replace).
     moved: HashMap<String, (String, u64)>,
+    /// The conversation each of these goes on from, with another agent (Book::take_over):
+    /// { agent, sessionId, cwd, title, ask, at }.
+    from: HashMap<String, Value>,
     /// Conversations an agent started itself (transcript::is_own_run): no list shows them, and the
     /// apps hear they are removed, since an app may have listed one before.
     own: HashSet<String>,
@@ -86,13 +89,14 @@ impl Book {
         let moved = saved.get("moved").and_then(Value::as_object)
             .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), (v.get(0)?.as_str()?.to_owned(), v.get(1)?.as_u64()?)))).collect())
             .unwrap_or_default();
-        Book { path, chats: HashMap::new(), names, removed, marks, moved, own: HashSet::new(), loaded: false, changed: HashSet::new() }
+        let from = saved.get("from").and_then(Value::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+        Book { path, chats: HashMap::new(), names, removed, marks, moved, from, own: HashSet::new(), loaded: false, changed: HashSet::new() }
     }
 
     fn save(&self) {
         let moved: HashMap<&String, Value> = self.moved.iter().map(|(k, (to, at))| (k, json!([to, at]))).collect();
         let marks: HashMap<&String, Value> = self.marks.iter().map(|(k, m)| (k, json!(m.parts()))).collect();
-        let body = json!({ "names": self.names, "removed": self.removed, "marks": marks, "moved": moved });
+        let body = json!({ "names": self.names, "removed": self.removed, "marks": marks, "moved": moved, "from": self.from });
         let _ = write_private(&self.path, body.to_string().as_bytes());
     }
 
@@ -218,6 +222,9 @@ impl Book {
         if let Some(mark) = self.marks.remove(old) {
             self.marks.entry(new.to_owned()).or_insert(mark);
         }
+        if let Some(from) = self.from.remove(old) {
+            self.from.entry(new.to_owned()).or_insert(from);
+        }
         if let Some(mut c) = self.chats.remove(old) {
             if !self.chats.contains_key(new) {
                 c["sessionId"] = json!(new);
@@ -227,6 +234,35 @@ impl Book {
         self.save();
         self.changed.insert(old.to_owned());
         self.changed.insert(new.to_owned());
+    }
+
+    /// The chat went on in `new` with another agent (handoff.rs): as `replace`, and `new` keeps
+    /// what it goes on from, so its history has the older conversation above it. `from` names that
+    /// one (agent, sessionId, cwd) and has the user's first message (`ask`).
+    pub fn take_over(&mut self, new: &str, mut from: Value) {
+        let old = from["sessionId"].as_str().unwrap_or("").to_owned();
+        if old.is_empty() || new.is_empty() || old == new { return; }
+        // The chat's name when the user gave it none: its first words, which `new` does not have.
+        let title = self.from.get(&old).and_then(|f| f["title"].as_str()).map(str::to_owned)
+            .or_else(|| self.chats.get(&old).and_then(|c| c["title"].as_str()).filter(|t| !t.is_empty()).map(str::to_owned));
+        if let Some(t) = title { from["title"] = json!(t); }
+        from["at"] = json!(crate::util::now_ms());
+        // What `old` went on from stays its own.
+        let before = self.from.remove(&old);
+        self.replace(&old, new);
+        if let Some(b) = before { self.from.insert(old, b); }
+        self.from.insert(new.to_owned(), from);
+        if self.from.len() > REMOVED_MAX {
+            let mut by_age: Vec<(String, u64)> = self.from.iter().map(|(k, f)| (k.clone(), u(f, "at"))).collect();
+            by_age.sort_by_key(|(_, at)| *at);
+            for (k, _) in by_age.into_iter().take(self.from.len() - REMOVED_MAX) { self.from.remove(&k); }
+        }
+        self.save();
+    }
+
+    /// The conversation this one goes on from.
+    pub fn from(&self, sid: &str) -> Option<&Value> {
+        self.from.get(sid)
     }
 
     fn moved_map<'a>(&self, sids: impl Iterator<Item = &'a String>) -> serde_json::Map<String, Value> {
@@ -259,6 +295,10 @@ impl Book {
     fn line(&self, c: &Value, tabs: &HashMap<String, String>) -> Value {
         let sid = c["sessionId"].as_str().unwrap_or("");
         let mut e = c.clone();
+        if let Some(from) = self.from.get(sid) {
+            e["from"] = from["sessionId"].clone();
+            if let Some(title) = from.get("title") { e["title"] = title.clone(); }
+        }
         if let Some(name) = self.names.get(sid) {
             e["title"] = json!(name);
             e["titleEdited"] = json!(true);
@@ -394,6 +434,28 @@ mod tests {
         assert_eq!(b.take_changes(&HashMap::new()).unwrap()["chats"][0]["snoozed"], 2000);
         b.remove("c", 1000);
         assert!(b.wake(3000).is_empty());
+    }
+
+    #[test]
+    fn a_chat_goes_on_with_another_agent() {
+        let mut b = book("over");
+        b.load(vec![chat("a", "first words", 100)]);
+        // The new conversation is in the list by its own first words already.
+        b.touch(json!({ "agent": "codex", "sessionId": "b", "cwd": "/workspace", "title": "go on", "updatedAt": 200 }));
+        b.take_over("b", json!({ "agent": "claude", "sessionId": "a", "cwd": "/workspace", "ask": "first words" }));
+        let f = b.frame(&HashMap::new());
+        assert_eq!((sids(&f), &f["chats"][0]["title"], &f["chats"][0]["agent"], &f["moved"]), (vec!["b".to_owned()], &json!("first words"), &json!("codex"), &json!({ "a": "b" })));
+        // And on with a third, which starts anew once (an edit of its first prompt). Across a restart.
+        b.touch(json!({ "agent": "grok", "sessionId": "c", "cwd": "/workspace", "title": "more", "updatedAt": 300 }));
+        b.take_over("c", json!({ "agent": "codex", "sessionId": "b", "cwd": "/workspace", "ask": "first words" }));
+        b.replace("c", "d");
+        let mut b = Book::open(b.path.clone());
+        b.load(vec![chat("a", "first words", 100), chat("b", "go on", 200), chat("d", "more", 300)]);
+        let f = b.frame(&HashMap::new());
+        assert_eq!((sids(&f), &f["chats"][0]["title"]), (vec!["d".to_owned()], &json!("first words")));
+        assert_eq!(b.from("d").unwrap()["sessionId"], "b");
+        assert_eq!(b.from("b").unwrap()["sessionId"], "a");
+        assert!(b.from("a").is_none() && b.from("c").is_none());
     }
 
     #[test]

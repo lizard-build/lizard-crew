@@ -1,12 +1,40 @@
-//! What the chat list needs of the host beyond the list itself (chat_book.rs): the marks the user
-//! puts on chats, and when they go. A child of daemon.rs, so it works on the Hub's own chats.
+//! What a chat needs of the host beyond its turns: the marks the user puts on it in the list
+//! (chat_book.rs) and when they go, and its move to another agent (handoff.rs). A child of
+//! daemon.rs, so it works on the Hub's own chats.
 
 use super::*;
 use crate::chat_book::Mark;
+use crate::handoff;
+
+#[derive(Default)]
+pub(super) struct Inbox {
+    /// Chats whose conversation is being read for the agent that takes over: what their apps sent
+    /// meanwhile, in order.
+    waits: HashMap<String, Vec<(Option<u64>, Value)>>,
+    /// Chats whose new agent has not begun a turn yet: the conversation they leave, and the block
+    /// every prompt there carries until one does (a turn Codex refused, a sign-in first).
+    owed: HashMap<String, (Value, String)>,
+}
+
+/// A conversation was read: the prompt (or the edited one) goes on its way with the block.
+pub(super) struct Handed {
+    chat: String,
+    origin: Option<u64>,
+    msg: Value,
+    from: Value,
+    block: String,
+}
+
+/// What must not pass a prompt that waits in `Inbox::waits`.
+const AFTER_PROMPT: &[&str] = &["prompt", "interrupt", "rewind", "start", "restartSession", "close", "stop", "chatWake", "permissionResult"];
 
 impl Hub {
-    /// The app's messages about the list. True when it was one.
-    pub(super) fn from_inbox(&mut self, kind: &str, id: &str, msg: &Value) -> bool {
+    /// The app's messages about the list and about a change of agent. True when nothing more is to do.
+    pub(super) fn from_inbox(&mut self, kind: &str, id: &str, msg: &mut Value) -> bool {
+        if let Some(waits) = self.inbox.waits.get_mut(id).filter(|_| AFTER_PROMPT.contains(&kind)) {
+            waits.push((self.origin, msg.take()));
+            return true;
+        }
         match kind {
             // Done and Snooze, and their undoing (no `mark`).
             "chatMark" => {
@@ -24,12 +52,105 @@ impl Hub {
             // (no app behind it) leaves a snooze as it is.
             "prompt" => {
                 if self.origin.is_some() {
-                    if let Some(sid) = self.sid_of(id) { self.book.set_mark(&sid, None); }
+                    let sid = msg.pointer("/handoff/sessionId").and_then(Value::as_str).map(str::to_owned).or_else(|| self.sid_of(id));
+                    if let Some(sid) = sid { self.book.set_mark(&sid, None); }
                 }
-                false
+                self.hands_over(kind, id, msg)
             }
+            "rewind" => self.hands_over(kind, id, msg),
+            "loadTranscript" => { self.joins(msg); false }
+            "close" | "stop" => { self.inbox.owed.remove(id); false }
             _ => false,
         }
+    }
+
+    // ---- another agent in the same chat (docs/handoff.md) --------------------------------------
+
+    /// A prompt whose chat leaves `handoff` { agent, sessionId, cwd, name, to } for another agent,
+    /// or the edit of the first one there (`handoff: true`). True: it waits for that conversation
+    /// to be read, and comes back with the block (handed).
+    fn hands_over(&mut self, kind: &str, id: &str, msg: &mut Value) -> bool {
+        let Some(given) = msg.as_object_mut().map(|m| m.remove("handoff").unwrap_or(Value::Null)) else { return false };
+        if self.incognito.has(id) || crate::bots::parse(id).is_some() { return false; }
+        let from = if kind == "rewind" {
+            if given != json!(true) { return false; }
+            let Some(from) = self.sid_of(id).and_then(|sid| self.book.from(&sid).cloned()) else { return false };
+            from
+        } else if string_of(&given, "sessionId").is_some() {
+            json!({ "agent": string_of(&given, "agent").unwrap_or_else(|| "claude".into()), "sessionId": given["sessionId"], "cwd": given["cwd"], "name": given["name"], "to": given["to"] })
+        } else {
+            if let Some((_, block)) = self.inbox.owed.get(id) {
+                msg["text"] = json!(handoff::with(block, str_of(msg, "text").unwrap_or("")));
+            }
+            return false;
+        };
+        let sid = string_of(&from, "sessionId").unwrap_or_default();
+        let cwd = string_of(&from, "cwd").map(|c| crate::cloud_files::real_path(&c).to_string_lossy().into_owned());
+        let before = self.book.from(&sid).map(|f| (string_of(f, "sessionId").unwrap_or_default(), string_of(f, "ask").unwrap_or_default()));
+        let codex = (str_of(&from, "agent") == Some("codex")).then(|| self.codex.whole(sid.clone()));
+        let (state, tx, chat, origin, msg) = (self.opts.state.clone(), self.tx.clone(), id.to_owned(), self.origin, msg.take());
+        self.inbox.waits.insert(chat.clone(), Vec::new());
+        tokio::spawn(async move {
+            let events = match codex {
+                Some(read) => Some(read.await),
+                None => None,
+            };
+            let about = from.clone();
+            let made = tokio::task::spawn_blocking(move || {
+                let events = events.unwrap_or_else(|| handoff::read(&sid, cwd.as_deref()));
+                if let Err(e) = &events { log!("handoff: {sid} could not be read: {e}"); }
+                handoff::block(&state, &about, events, before.as_ref().map(|(b, a)| (b.as_str(), a.as_str())))
+            }).await;
+            let (block, ask) = made.unwrap_or_default();
+            let mut from = from;
+            from["ask"] = json!(ask);
+            let _ = tx.send(Ev::Handed(Box::new(Handed { chat, origin, msg, from, block })));
+        });
+        true
+    }
+
+    /// The conversation is read: its prompt goes on, then what came after it.
+    pub(super) fn handed(&mut self, h: Handed) {
+        let Handed { chat, origin, mut msg, from, block } = h;
+        let after = self.inbox.waits.remove(&chat).unwrap_or_default();
+        if str_of(&msg, "type") == Some("rewind") {
+            msg["text"] = json!(handoff::with(&block, str_of(&msg, "text").unwrap_or("")));
+        } else {
+            self.inbox.owed.insert(chat, (from, block));
+        }
+        for (origin, msg) in std::iter::once((origin, msg)).chain(after) {
+            self.origin = origin.filter(|o| self.clients.contains_key(o));
+            self.from_client(msg);
+        }
+        self.origin = None;
+    }
+
+    /// The new agent's first turn began: its conversation takes the old one's place in the list.
+    pub(super) fn after_inbox(&mut self) {
+        if self.inbox.owed.is_empty() { return; }
+        let begun: Vec<(String, String)> = self.inbox.owed.iter().filter_map(|(id, (from, _))| {
+            let sid = self.codex_router.begun(id).or_else(|| self.sessions.get(id).filter(|s| s.saw_init).and_then(|s| s.session_id.clone()))?;
+            (from["sessionId"] != json!(sid)).then(|| (id.clone(), sid))
+        }).collect();
+        for (id, sid) in begun {
+            if let Some((from, _)) = self.inbox.owed.remove(&id) { self.book.take_over(&sid, from); }
+        }
+    }
+
+    /// A page of a chat that changed its agent: which conversation it is from, and which comes
+    /// before that one (transcript::join).
+    fn joins(&self, msg: &mut Value) {
+        let Some(shown) = string_of(msg, "sessionId") else { return };
+        let cursor = msg.get("cursor").cloned().unwrap_or(Value::Null);
+        let (mut at, mut sid) = (Value::Null, shown.clone());
+        if str_of(&cursor, "kind") == Some("earlier") {
+            let Some(earlier) = string_of(&cursor, "sessionId") else { return };
+            for key in ["agent", "sessionId", "cwd", "cursor"] { msg[key] = cursor.get(key).cloned().unwrap_or(Value::Null); }
+            at = json!({ "agent": cursor["agent"], "sessionId": earlier, "cwd": cursor["cwd"] });
+            sid = earlier;
+        }
+        let from = self.book.from(&sid).cloned().unwrap_or(Value::Null);
+        msg["join"] = if at.is_null() && from.is_null() { Value::Null } else { json!({ "shown": shown, "at": at, "from": from }) };
     }
 
     /// The conversation a chat holds, whatever its agent.

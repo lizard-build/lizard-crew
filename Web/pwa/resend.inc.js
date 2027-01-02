@@ -111,7 +111,7 @@
       else globalThis.__botReloadChat(sid, null, false);
     };
     if (!botCurrent(chat)) again();
-    else globalThis.__botRead({ type: "loadTranscript", id: chat.id, agent: chat.harness, sessionId: sid, cwd: chat.cwd,
+    else globalThis.__botRead({ type: "loadTranscript", id: chat.id, agent: botAgentOf(chat), sessionId: sid, cwd: chat.cwd,
       paged: true, recent: true, pageBytes: 1, ifRevision: revision }).then((msg) => { if (msg?.revision !== revision) again(); });
   }
   // The host's list says this conversation moved on while the connection was down (Web/bot/worker.js

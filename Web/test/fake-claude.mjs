@@ -119,7 +119,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (msg.type !== "user") return;
-  const text = promptText(msg);
+  let text = promptText(msg);
   // Dictated words to put in order (host/src/tidy.rs): one answer, no session.
   if (opt("--system-prompt")?.includes("clean up dictated text")) {
     note({ tidy: text });
@@ -128,6 +128,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   if (/\bdie before\b/.test(text) && process.env.FAKE_CLAUDE_LOG && !existsSync(process.env.FAKE_CLAUDE_LOG + ".died")) { appendFileSync(process.env.FAKE_CLAUDE_LOG + ".died", ""); process.exit(1); }
   note({ prompt: text, model, mode });
+  text = text.replace(/^\u200b{3}<handoff>[^]*?\u200c{3}/, ""); // host/src/handoff.rs
   lastText = text;
   init();
   // "background": a job that goes on after the reply.

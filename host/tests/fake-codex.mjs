@@ -240,7 +240,7 @@ function handle(msg) {
       active.set(t.id, { turn });
       reply(id, { turn: { id: turn.id, status: "inProgress", items: [] } });
       const text = (params.input.find((p) => p.type === "text") || {}).text || "";
-      playTurn(t, turn, text);
+      playTurn(t, turn, text.replace(/^\u200b{3}<handoff>[^]*?\u200c{3}/, "")); // host/src/handoff.rs
       return;
     }
     case "turn/steer": {
