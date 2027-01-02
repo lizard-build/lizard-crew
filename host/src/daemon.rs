@@ -40,6 +40,8 @@ use bots_hub::{BotEv, Bots};
 mod inbox;
 #[path = "limit_stop.rs"]
 mod limit_stop;
+#[path = "pull_watch.rs"]
+mod pull_watch;
 
 /// The protocol this host speaks; the app shows a banner below 47 (the Mac tools).
 pub const PROTOCOL: u64 = 100;
@@ -114,6 +116,8 @@ enum Ev {
     Handed(Box<inbox::Handed>),
     /// A chat's limit is over (limit_stop.rs).
     Later,
+    /// GitHub answered about a chat's pull request (pull_watch.rs).
+    Watched(Box<pull_watch::Seen>),
     Tick,
 }
 
@@ -243,7 +247,7 @@ const ALONE_MS: u64 = 2 * 60_000;
 /// How long a pause may take.
 const PAUSE_MS: u64 = 120_000;
 /// What an app sends only because its user did something (Client::sleeps).
-const USER_FRAMES: &[&str] = &["clientActive", "prompt", "chatMark", "chatLater", "interrupt", "restartSession", "chatWake", "bashExec", "permissionResult", "authLogin", "authCode", "acpKey", "rewind"];
+const USER_FRAMES: &[&str] = &["clientActive", "prompt", "chatMark", "chatLater", "chatWatch", "interrupt", "restartSession", "chatWake", "bashExec", "permissionResult", "authLogin", "authCode", "acpKey", "rewind"];
 
 impl Session {
     fn new(id: &str, agent: &str, cwd: String, spec: Spec, session_id: Option<String>) -> Session {
@@ -387,6 +391,7 @@ struct Hub {
     inbox: inbox::Inbox,
     /// Chats that stop at their plan's limit.
     stops: limit_stop::Stops,
+    watches: pull_watch::Watches,
     next_ctrl: u64,
     auth: Option<Auth>,
     auth_buf: String,
@@ -581,6 +586,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         codex_moved: false,
         inbox: Default::default(),
         stops: Default::default(),
+        watches: Default::default(),
         next_ctrl: 1,
         auth: None,
         auth_buf: String::new(),
@@ -824,6 +830,7 @@ impl Hub {
                 Ev::Bots(ev) => self.bot_event(ev),
                 Ev::Handed(h) => self.handed(*h),
                 Ev::Later => self.tick_later(),
+                Ev::Watched(seen) => self.watched(*seen),
                 // The next new chat starts on it, and it may know new models. The others hold no
                 // spare and say their models when the menu opens.
                 Ev::AgentCame(agent) => if agent == "claude" {
@@ -1052,7 +1059,7 @@ impl Hub {
             if self.told.get(id) != Some(s) {
                 changed.insert(id.clone(), self.state_json(id, s));
                 let was = self.told.get(id).cloned();
-                self.mark_news(was.as_ref(), s);
+                self.mark_news(id, was.as_ref(), s);
             }
         }
         // A chat closed in the middle of a turn runs nowhere.
@@ -1234,7 +1241,7 @@ impl Hub {
                     });
                 }
                 self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": shared,
-                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatMarks": true, "chatHandoff": true, "chatLater": true, "chatWake": true, "tidy": true,
+                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatMarks": true, "chatHandoff": true, "chatLater": true, "chatWatch": true, "chatWake": true, "tidy": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
                 self.send_limits();
             }
@@ -3200,6 +3207,7 @@ impl Hub {
         self.tick_bots();
         self.tick_inbox();
         self.tick_later();
+        self.tick_watch();
         self.upkeep();
         self.end_incognito();
         if self.clients.values().any(|c| !c.hidden) && self.limits.due(now, self.last_activity) { self.look_at_limits(); }

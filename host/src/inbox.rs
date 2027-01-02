@@ -49,12 +49,13 @@ impl Hub {
                 true
             }
             "chatLater" => { self.chat_later(msg); true }
+            "chatWatch" => { self.chat_watch(msg); true }
             // The user writes in the chat: it is neither done nor put off. A prompt the host sends
             // (no app behind it) leaves a snooze as it is.
             "prompt" => {
                 if self.origin.is_some() {
                     let sid = msg.pointer("/handoff/sessionId").and_then(Value::as_str).map(str::to_owned).or_else(|| self.sid_of(id));
-                    if let Some(sid) = sid { self.book.set_mark(&sid, None); }
+                    if let Some(sid) = sid { self.book.set_mark(&sid, None); self.watch_user(&sid); }
                 }
                 self.hands_over(kind, id, msg)
             }
@@ -164,9 +165,10 @@ impl Hub {
     }
 
     /// A chat's state moved from `was` to `now` (tell_states): what that does to its mark.
-    pub(super) fn mark_news(&mut self, was: Option<&ChatState>, now: &ChatState) {
+    pub(super) fn mark_news(&mut self, id: &str, was: Option<&ChatState>, now: &ChatState) {
         let Some(sid) = now.session_id.as_deref() else { return };
         let new = |flag: fn(&ChatState) -> bool| flag(now) && !was.is_some_and(flag);
+        if now.running != was.is_some_and(|s| s.running) { self.watch_turn(id, sid, !now.running); }
         if new(|s| s.running) {
             self.book.works(sid);
             self.book.set_stop(sid, None);
