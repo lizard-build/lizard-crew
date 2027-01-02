@@ -15,6 +15,9 @@ pub(super) struct Accounts {
     /// asked for before that are another account's.
     asked_at: u64,
     changed_at: u64,
+    /// The frames for Settings: the last one asked for, and the last one sent with what it said.
+    frames: u64,
+    told: (u64, Value),
 }
 
 /// Hidden in the prompt a chat goes on with: the apps draw "Continued with …" from it.
@@ -32,9 +35,15 @@ impl Accounts {
     pub(super) fn open(state: &Path) -> Accounts {
         let logins = Logins::open(state, &home());
         crate::briefing::use_own_claude(logins.own_claude());
-        Accounts { logins, codex_was: None, asked_at: 0, changed_at: 0 }
+        Accounts { logins, codex_was: None, asked_at: 0, changed_at: 0, frames: 0, told: (0, Value::Null) }
     }
     pub(super) fn current(&self, agent: &str) -> Option<String> { self.logins.current(agent).map(str::to_owned) }
+    /// Whether the chat's agent was started with an account that is not in use any more. Its
+    /// background jobs end with it: with one of those it changes only when its account has nothing left.
+    pub(super) fn another(&self, s: &Session) -> bool {
+        let (Some(was), Some(now)) = (s.account.as_deref(), self.logins.current(&s.agent)) else { return false };
+        was != now && (!s.busy() || self.logins.get(&s.agent, was).is_none_or(|a| !a.free(now_ms())))
+    }
     pub(super) fn asking(&mut self) { self.asked_at = now_ms(); }
     /// Whether numbers that come now are the account's in use.
     pub(super) fn fresh(&self) -> bool { self.asked_at >= self.changed_at }
@@ -143,12 +152,17 @@ impl Hub {
     /// The accounts, for one app or (None) for all.
     pub(super) fn send_accounts(&mut self, to: Option<u64>) {
         let (tx, state) = (self.tx.clone(), self.opts.state.clone());
-        let mine = self.accounts.logins.frame();
-        tokio::spawn(async move {
-            let mut frame = crate::accounts::frame(&state).await;
-            for (k, v) in mine.as_object().into_iter().flatten() { frame[k] = v.clone(); }
-            let _ = tx.send(Ev::Send(to, frame));
-        });
+        self.accounts.frames += 1;
+        let n = self.accounts.frames;
+        tokio::spawn(async move { let _ = tx.send(Ev::Accounts(to, n, crate::accounts::frame(&state).await)); });
+    }
+
+    /// The agents have answered. Two questions may be answered in the other order: the accounts are
+    /// those of now, and what an agent said before the last change is not told again.
+    pub(super) fn accounts_read(&mut self, to: Option<u64>, n: u64, mut frame: Value) {
+        if n < self.accounts.told.0 { frame["agents"] = self.accounts.told.1.clone(); } else { self.accounts.told = (n, frame["agents"].clone()); }
+        for (k, v) in self.accounts.logins.frame().as_object().into_iter().flatten() { frame[k] = v.clone(); }
+        let _ = self.tx.send(Ev::Send(to, frame));
     }
 
     // ---- a ChatGPT conversation is its account's ----------------------------------------------

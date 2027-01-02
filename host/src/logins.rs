@@ -46,7 +46,7 @@ impl Account {
     pub fn label(&self) -> String {
         self.email.clone().unwrap_or_else(|| if self.id == PROJECT { "the account from Lizard".into() } else { "another account".into() })
     }
-    fn free(&self, now: u64) -> bool {
+    pub fn free(&self, now: u64) -> bool {
         self.out.is_none_or(|t| t <= now)
     }
 }

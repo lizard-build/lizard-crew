@@ -75,6 +75,8 @@ enum Ev {
     /// A finished background job's message: for the app that asked (history, folders, files), or
     /// for every app when no one asked (models, sign-in).
     Send(Option<u64>, Value),
+    /// What the agents say about their accounts (switch.rs), and which question it answers.
+    Accounts(Option<u64>, u64, Value),
     /// A frame of a chat's own (a bash run's output): sent and kept for a client that connects.
     Chat(Value),
     /// A frame from the Codex harness (ChatGPT chats); its router keeps the journal.
@@ -782,6 +784,7 @@ impl Hub {
                         let _ = p.reply.send(json!({ "ok": false, "error": "Lizard Crew did not answer in time. Check with a read before you repeat an action; it may have happened." }));
                     }
                 }
+                Ev::Accounts(to, n, frame) => self.accounts_read(to, n, frame),
                 Ev::Send(to, msg) => {
                     self.origin = to;
                     if to.is_none() || to.is_some_and(|c| self.clients.contains_key(&c)) {
@@ -833,9 +836,10 @@ impl Hub {
                 Ev::OwnModels(frame) => self.send_all(frame),
                 Ev::Limits(said) => {
                     self.limits.looked();
-                    if !self.accounts.fresh() { return self.look_at_limits(); }
-                    if said.contains(&("codex", limits::Said::Nothing)) { self.codex.handle(&json!({ "type": "planUsage", "agent": "codex" })); }
-                    for (agent, said) in said { self.hear_limits(agent, said); }
+                    if self.accounts.fresh() {
+                        if said.contains(&("codex", limits::Said::Nothing)) { self.codex.handle(&json!({ "type": "planUsage", "agent": "codex" })); }
+                        for (agent, said) in said { self.hear_limits(agent, said); }
+                    } else if self.limits.due_soon(now_ms()) { self.look_at_limits(); }
                 }
                 Ev::Bots(ev) => self.bot_event(ev),
                 Ev::Handed(h) => self.handed(*h),
@@ -2295,8 +2299,8 @@ impl Hub {
         self.live_dirty = true;
         // Not up: it starts now (or comes from another chat), and the prompt goes to it.
         if s.stdin.is_none() && s.started && s.agent == "claude" { self.wake(id); }
-        // Grok reads its sign-in when it starts.
-        else if s.agent == "grok" && s.stdin.is_some() && !s.running && s.account != self.accounts.current("grok") { self.respawn(id); }
+        // Claude and Grok read their sign-in when they start.
+        else if s.stdin.is_some() && !s.running && self.accounts.another(s) { self.respawn(id); }
         let Some(s) = self.sessions.get_mut(id) else { return };
         if s.stdin.is_none() && !s.blocked {
             self.send(json!({ "type": "error", "id": id, "message": "No active session. Start one first." }));
